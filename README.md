@@ -1,0 +1,26 @@
+# PageCanvas
+
+A private PDF library and reader.
+
+## Run locally
+
+Use Node.js 22.16 or newer.
+
+```sh
+npm ci
+npm start
+```
+
+Open [PageCanvas](http://127.0.0.1:3000), create an account, and upload a PDF up to 25 MB. The library stores a copy under your account. Select its title to reopen it, and use the page buttons to navigate. Uploading the same bytes again opens the existing copy.
+
+The server binds to loopback by default and stores accounts, sessions, and PDFs in `pagecanvas.sqlite`. Set `PAGECANVAS_DB` to use another database path. For a deployment behind HTTPS, set `PAGECANVAS_SECURE_COOKIE=1`.
+
+## Verify
+
+```sh
+npm run check
+npx playwright install chromium
+npm test
+```
+
+Set `PLAYWRIGHT_CHANNEL=msedge` to run the test with an installed Microsoft Edge browser.

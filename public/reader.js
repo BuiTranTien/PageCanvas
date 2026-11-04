@@ -1,0 +1,205 @@
+import { getDocument, GlobalWorkerOptions, TextLayer } from '/pdf.mjs';
+
+GlobalWorkerOptions.workerSrc = '/pdf.worker.mjs';
+
+const byId = (id) => document.getElementById(id);
+const auth = byId('auth');
+const library = byId('library');
+const upload = byId('upload');
+const reader = byId('reader');
+const paper = byId('paper');
+const previous = byId('previous');
+const next = byId('next');
+const alert = document.querySelector('[role="alert"]');
+let uploadLimit;
+let loadingTask;
+let pdf;
+let pageNumber;
+let viewVersion = 0;
+let renderVersion = 0;
+
+function showError(message = '') {
+  alert.textContent = message;
+  alert.hidden = !message;
+}
+
+async function request(path, body) {
+  const response = await fetch(path, body === undefined ? undefined : {
+    method: 'POST',
+    headers: { 'X-PageCanvas': '1' },
+    body,
+  });
+  if (!response.ok) {
+    const { error } = await response.json();
+    throw Object.assign(new Error(error), { status: response.status });
+  }
+  return response;
+}
+
+function loadPdf(data) {
+  return getDocument({
+    data,
+    isEvalSupported: false,
+    wasmUrl: '/pdf-resources/wasm/',
+    iccUrl: '/pdf-resources/iccs/',
+    cMapUrl: '/pdf-resources/cmaps/',
+    standardFontDataUrl: '/pdf-resources/standard_fonts/',
+  });
+}
+
+function closePdf() {
+  viewVersion++;
+  if (loadingTask) void loadingTask.destroy().catch(() => {});
+  loadingTask = undefined;
+  pdf = undefined;
+  pageNumber = undefined;
+  paper.replaceChildren();
+  reader.hidden = true;
+}
+
+async function renderPage(number) {
+  const documentVersion = viewVersion;
+  const render = ++renderVersion;
+  const current = pdf;
+  previous.disabled = true;
+  next.disabled = true;
+  try {
+    const page = await current.getPage(number);
+    const viewport = page.getViewport({ scale: 1.25 });
+    const wrapper = document.createElement('div');
+    wrapper.className = 'pdf-page';
+    wrapper.style.setProperty('--total-scale-factor', viewport.scale * viewport.userUnit);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    const text = document.createElement('div');
+    text.className = 'textLayer';
+    wrapper.append(canvas, text);
+    const textLayer = new TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport });
+    await Promise.all([page.render({ canvas, viewport }).promise, textLayer.render()]);
+    if (documentVersion !== viewVersion || render !== renderVersion) return;
+    pageNumber = number;
+    showError();
+    paper.replaceChildren(wrapper);
+    byId('position').textContent = `${number} / ${current.numPages}`;
+    reader.hidden = false;
+    previous.disabled = number === 1;
+    next.disabled = number === current.numPages;
+  } catch (error) {
+    if (documentVersion === viewVersion && render === renderVersion) {
+      showError('Không thể hiển thị trang PDF.');
+      previous.disabled = pageNumber === 1;
+      next.disabled = pageNumber === current.numPages;
+    }
+  }
+}
+
+async function openFromUrl() {
+  closePdf();
+  showError();
+  const version = viewVersion;
+  const id = new URL(location.href).searchParams.get('pdf');
+  if (!id || library.hidden) return;
+  try {
+    const response = await request('/api/pdfs/' + encodeURIComponent(id));
+    const data = await response.arrayBuffer();
+    if (version !== viewVersion) return;
+    loadingTask = loadPdf(data);
+    const opened = await loadingTask.promise;
+    if (version !== viewVersion) return;
+    pdf = opened;
+    await renderPage(1);
+  } catch (error) {
+    if (version === viewVersion) showError(error.status ? error.message : 'Không thể đọc tệp PDF.');
+  }
+}
+
+async function refreshCopies() {
+  const copies = await (await request('/api/pdfs')).json();
+  byId('copies').replaceChildren(...copies.map(({ id, name }) => {
+    const item = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = '/?pdf=' + id;
+    link.textContent = name;
+    item.append(link);
+    return item;
+  }));
+}
+
+async function showLibrary({ email, maxPdfBytes }) {
+  uploadLimit = maxPdfBytes;
+  await refreshCopies();
+  byId('account').textContent = email;
+  auth.hidden = true;
+  library.hidden = false;
+  await openFromUrl();
+}
+
+async function submit(form, action) {
+  showError();
+  const buttons = [...form.querySelectorAll('button')];
+  buttons.forEach((button) => { button.disabled = true; });
+  try {
+    await action();
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    buttons.forEach((button) => { button.disabled = false; });
+  }
+}
+
+auth.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const fields = Object.fromEntries(new FormData(auth));
+  void submit(auth, async () => {
+    const response = await request('/api/' + event.submitter.value, JSON.stringify(fields));
+    auth.reset();
+    await showLibrary(await response.json());
+  });
+});
+
+upload.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void submit(upload, async () => {
+    const file = upload.elements.pdf.files[0];
+    if (file.size > uploadLimit) {
+      throw new Error(`PDF phải có dung lượng tối đa ${uploadLimit / 1024 / 1024} MB.`);
+    }
+    const task = loadPdf(await file.arrayBuffer());
+    try {
+      await task.promise;
+    } catch {
+      throw new Error('Không thể đọc tệp PDF. Hãy chọn tệp hợp lệ không có mật khẩu.');
+    } finally {
+      await task.destroy();
+    }
+    const response = await request('/api/pdfs?name=' + encodeURIComponent(file.name), file);
+    const { id } = await response.json();
+    upload.reset();
+    await refreshCopies();
+    history.pushState(null, '', '/?pdf=' + id);
+    await openFromUrl();
+  });
+});
+
+byId('logout').addEventListener('click', async () => {
+  try {
+    await request('/api/logout', '');
+    location.replace('/');
+  } catch (error) {
+    showError(error.message);
+  }
+});
+previous.addEventListener('click', () => void renderPage(pageNumber - 1));
+next.addEventListener('click', () => void renderPage(pageNumber + 1));
+window.addEventListener('popstate', () => void openFromUrl());
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) location.reload();
+});
+
+try {
+  await showLibrary(await (await request('/api/session')).json());
+} catch (error) {
+  auth.hidden = false;
+  if (error.status !== 401) showError(error.message);
+}
