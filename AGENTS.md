@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Tickets and specs live in `.scratch/` as Markdown. Read `docs/agents/issue-tracker.md` when creating, finding, or updating them.
+Tickets and specs live in GitHub Issues. Read `docs/agents/issue-tracker.md` when creating, finding, or updating them.
 
 ### Triage labels
 
