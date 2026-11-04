@@ -11,6 +11,9 @@ const paper = byId('paper');
 const previous = byId('previous');
 const next = byId('next');
 const alert = document.querySelector('[role="alert"]');
+const pendingSaves = new Set();
+let libraryCopies = [];
+let saveRevision = 0;
 let uploadLimit;
 let loadingTask;
 let pdf;
@@ -149,18 +152,71 @@ function showLastOpened(item, lastOpened) {
   if (!time.parentNode) item.append(' ', time);
 }
 
-async function refreshCopies() {
-  const copies = await (await request('/api/pdfs')).json();
-  byId('copies').replaceChildren(...copies.map(({ id, name, lastOpened }) => {
+function copyLink({ id, name }) {
+  const link = document.createElement('a');
+  link.href = '/?pdf=' + id;
+  link.textContent = name;
+  return link;
+}
+
+function renderSavedCopies() {
+  const savedCopies = libraryCopies.filter((copy) => copy.saved);
+  byId('saved-copies').replaceChildren(...savedCopies.map((copy) => {
     const item = document.createElement('li');
-    item.id = 'copy-' + id;
-    const link = document.createElement('a');
-    link.href = '/?pdf=' + id;
-    link.textContent = name;
-    item.append(link);
-    showLastOpened(item, lastOpened);
+    item.append(copyLink(copy));
     return item;
   }));
+  byId('saved-empty').hidden = savedCopies.length > 0;
+}
+
+function saveLabel(saved) {
+  return saved ? 'Bỏ lưu PDF' : 'Lưu PDF';
+}
+
+function makeCopyRow(copy) {
+  const { id, lastOpened } = copy;
+  const item = document.createElement('li');
+  item.id = 'copy-' + id;
+  const button = document.createElement('button');
+  button.textContent = saveLabel(copy.saved);
+  button.disabled = pendingSaves.has(id);
+  button.addEventListener('click', async () => {
+    const nextSaved = !copy.saved;
+    pendingSaves.add(id);
+    button.disabled = true;
+    showError();
+    try {
+      await request('/api/pdfs/' + id + '/save', String(nextSaved));
+      saveRevision++;
+      const currentCopy = libraryCopies.find((entry) => entry.id === id);
+      if (currentCopy) {
+        currentCopy.saved = nextSaved;
+        byId(item.id).querySelector('button').textContent = saveLabel(nextSaved);
+        renderSavedCopies();
+      }
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      pendingSaves.delete(id);
+      const currentButton = byId(item.id)?.querySelector('button');
+      if (currentButton) currentButton.disabled = false;
+    }
+  });
+  item.append(copyLink(copy), ' ', button);
+  showLastOpened(item, lastOpened);
+  return item;
+}
+
+async function refreshCopies() {
+  let copies;
+  let revision;
+  do {
+    revision = saveRevision;
+    copies = await (await request('/api/pdfs')).json();
+  } while (revision !== saveRevision);
+  libraryCopies = copies;
+  byId('copies').replaceChildren(...copies.map(makeCopyRow));
+  renderSavedCopies();
 }
 
 async function showLibrary({ email, maxPdfBytes }) {

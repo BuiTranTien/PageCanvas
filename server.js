@@ -20,6 +20,9 @@ db.exec(`
 `);
 
 db.exec(`
+  CREATE TABLE IF NOT EXISTS saved_pdfs (
+    pdf_id TEXT PRIMARY KEY REFERENCES pdfs(id) ON DELETE CASCADE
+  );
   CREATE TABLE IF NOT EXISTS reading_activity (
     pdf_id TEXT PRIMARY KEY REFERENCES pdfs(id) ON DELETE CASCADE,
     last_opened INTEGER,
@@ -148,8 +151,9 @@ async function handle(request, response) {
   }
   if (method === 'GET' && pathname === '/api/pdfs') {
     const copies = db.prepare(`
-      SELECT pdfs.id, name, last_opened AS lastOpened
-      FROM pdfs LEFT JOIN reading_activity ON pdf_id = pdfs.id
+      SELECT pdfs.id, name, last_opened AS lastOpened, saved_pdfs.pdf_id IS NOT NULL AS saved
+      FROM pdfs LEFT JOIN reading_activity ON reading_activity.pdf_id = pdfs.id
+      LEFT JOIN saved_pdfs ON saved_pdfs.pdf_id = pdfs.id
       WHERE owner = ? ORDER BY name, pdfs.id
     `).all(session.owner);
     return send(response, 200, copies);
@@ -169,6 +173,22 @@ async function handle(request, response) {
   }
 
   const id = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})$/)?.[1];
+  const savedId = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/save$/)?.[1];
+  if (method === 'POST' && savedId) {
+    const saved = (await readBody(request, 16)).toString();
+    if (saved !== 'true' && saved !== 'false') {
+      return send(response, 400, { error: 'Trạng thái lưu không hợp lệ.' });
+    }
+    const copy = db.prepare('SELECT id FROM pdfs WHERE id = ? AND owner = ?').get(savedId, session.owner);
+    if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+    if (saved === 'true') {
+      db.prepare('INSERT INTO saved_pdfs (pdf_id) VALUES (?) ON CONFLICT(pdf_id) DO NOTHING').run(copy.id);
+    } else {
+      db.prepare('DELETE FROM saved_pdfs WHERE pdf_id = ?').run(copy.id);
+    }
+    return send(response, 200, {});
+  }
+
   const activityId = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/activity$/)?.[1];
   if (method === 'POST' && activityId) {
     const body = await readBody(request, 1024);
@@ -202,7 +222,7 @@ async function handle(request, response) {
   if (method === 'GET' && id) {
     const copy = db.prepare(`
       SELECT bytes, COALESCE(page, 1) AS page
-      FROM pdfs LEFT JOIN reading_activity ON pdf_id = pdfs.id
+      FROM pdfs LEFT JOIN reading_activity ON reading_activity.pdf_id = pdfs.id
       WHERE pdfs.id = ? AND owner = ?
     `).get(id, session.owner);
     if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.' });

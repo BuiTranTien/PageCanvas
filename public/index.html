@@ -27,6 +27,12 @@
         <label>Chọn PDF <input name="pdf" type="file" accept=".pdf,application/pdf" required></label>
         <button>Tải lên</button>
       </form>
+      <section aria-labelledby="saved-title">
+        <h3 id="saved-title">PDF đã lưu</h3>
+        <p id="saved-empty">Chưa có PDF đã lưu.</p>
+        <ul id="saved-copies"></ul>
+      </section>
+      <h3>Tất cả PDF</h3>
       <ul id="copies"></ul>
     </section>
     <section id="reader" aria-label="Trình đọc PDF" hidden>

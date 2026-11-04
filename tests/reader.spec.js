@@ -67,6 +67,14 @@ test('a reader can reopen and navigate a private PDF', async ({ page, browser })
     await expect(other.getByRole('alert')).toHaveText('Không tìm thấy PDF.');
     const id = new URL(link).searchParams.get('pdf');
     expect((await other.request.get('/api/pdfs/' + id)).status()).toBe(404);
+    const foreignSave = await other.request.post('/api/pdfs/' + id + '/save', {
+      headers: { 'X-PageCanvas': '1' }, data: 'true',
+    });
+    expect(foreignSave.status()).toBe(404);
+    await other.getByLabel('Chọn PDF').setInputFiles(file);
+    await other.getByRole('button', { name: 'Tải lên' }).click();
+    await expect(other.getByText('First page', { exact: true })).toBeVisible();
+    await expect(other).not.toHaveURL(link);
   } finally {
     await other.close();
   }
@@ -116,6 +124,57 @@ test('reading activity resumes across sessions and can move backward', async ({ 
     expect((await olderResponse).ok()).toBe(true);
     await page.reload();
     await expect(page.locator('#position')).toHaveText('1 / 2');
+  } finally {
+    await device.close();
+  }
+});
+
+test('saved PDFs sync across sessions and identical uploads reuse the copy', async ({ page, browser }) => {
+  const email = 'saved@example.com';
+  const bytes = twoPagePdf();
+  const uploadPdf = async (tab, name, buffer) => {
+    await tab.getByLabel('Chọn PDF').setInputFiles({ name, mimeType: 'application/pdf', buffer });
+    await tab.getByRole('button', { name: 'Tải lên' }).click();
+    await expect(tab.getByRole('button', { name: 'Tải lên' })).toBeEnabled();
+  };
+
+  await authenticate(page, email, 'Tạo tài khoản');
+  await uploadPdf(page, 'Original.pdf', bytes);
+  await expect(page.locator('#position')).toHaveText('1 / 2');
+  const originalUrl = page.url();
+  const original = (tab) => tab.locator('#copies li').filter({ hasText: 'Original.pdf' });
+  const saved = (tab) => tab.getByRole('region', { name: 'PDF đã lưu' });
+  await original(page).getByRole('button', { name: 'Lưu PDF', exact: true }).click();
+  await expect(saved(page).getByRole('link', { name: 'Original.pdf' })).toBeVisible();
+  await moveAndSync(page, 'Trang sau');
+
+  const device = await browser.newPage();
+  try {
+    await authenticate(device, email, 'Đăng nhập');
+    await expect(saved(device).getByRole('link', { name: 'Original.pdf' })).toBeVisible();
+    const time = original(device).locator('time');
+    const previousVisit = await time.getAttribute('datetime');
+    await uploadPdf(device, 'Renamed.pdf', bytes);
+    await expect(device).toHaveURL(originalUrl);
+    await expect(device.locator('#position')).toHaveText('2 / 2');
+    await expect(time).not.toHaveAttribute('datetime', previousVisit);
+    await expect(device.locator('#copies li')).toHaveCount(1);
+    await expect(saved(device).getByRole('link', { name: 'Original.pdf' })).toBeVisible();
+
+    const lastVisit = await time.getAttribute('datetime');
+    await original(device).getByRole('button', { name: 'Bỏ lưu PDF', exact: true }).click();
+    await expect(saved(device).getByRole('link')).toHaveCount(0);
+    await page.goto('/');
+    await expect(original(page).locator('time')).toHaveAttribute('datetime', lastVisit);
+    await expect(saved(page).getByRole('link')).toHaveCount(0);
+    await original(page).getByRole('link').click();
+    await expect(page.locator('#position')).toHaveText('2 / 2');
+
+    await uploadPdf(page, 'Original.pdf', Buffer.concat([bytes, Buffer.from('\n')]));
+    await expect(page).not.toHaveURL(originalUrl);
+    await expect(page.locator('#copies li')).toHaveCount(2);
+    await expect(page.locator('#position')).toHaveText('1 / 2');
+    await expect(saved(page).getByRole('link')).toHaveCount(0);
   } finally {
     await device.close();
   }
