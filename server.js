@@ -19,6 +19,15 @@ db.exec(`
   );
 `);
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS reading_activity (
+    pdf_id TEXT PRIMARY KEY REFERENCES pdfs(id) ON DELETE CASCADE,
+    last_opened INTEGER,
+    page INTEGER NOT NULL DEFAULT 1,
+    moved_at REAL NOT NULL DEFAULT 0
+  );
+`);
+
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/reader.js', ['public/reader.js', 'text/javascript']],
@@ -138,7 +147,12 @@ async function handle(request, response) {
     return send(response, 200, {});
   }
   if (method === 'GET' && pathname === '/api/pdfs') {
-    return send(response, 200, db.prepare('SELECT id, name FROM pdfs WHERE owner = ? ORDER BY name, id').all(session.owner));
+    const copies = db.prepare(`
+      SELECT pdfs.id, name, last_opened AS lastOpened
+      FROM pdfs LEFT JOIN reading_activity ON pdf_id = pdfs.id
+      WHERE owner = ? ORDER BY name, pdfs.id
+    `).all(session.owner);
+    return send(response, 200, copies);
   }
   if (method === 'POST' && pathname === '/api/pdfs') {
     const name = url.searchParams.get('name')?.trim();
@@ -155,10 +169,45 @@ async function handle(request, response) {
   }
 
   const id = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})$/)?.[1];
-  if (method === 'GET' && id) {
-    const copy = db.prepare('SELECT bytes FROM pdfs WHERE id = ? AND owner = ?').get(id, session.owner);
+  const activityId = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/activity$/)?.[1];
+  if (method === 'POST' && activityId) {
+    const body = await readBody(request, 1024);
+    let activity;
+    try {
+      activity = JSON.parse(body);
+    } catch {
+      return send(response, 400, { error: 'Hoạt động đọc không hợp lệ.' });
+    }
+    const copy = db.prepare('SELECT id FROM pdfs WHERE id = ? AND owner = ?').get(activityId, session.owner);
     if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.' });
-    response.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment' });
+    if (activity?.opened === true) {
+      const { lastOpened } = db.prepare(`
+        INSERT INTO reading_activity (pdf_id, last_opened) VALUES (?, ?)
+        ON CONFLICT(pdf_id) DO UPDATE SET last_opened = MAX(COALESCE(last_opened, 0), excluded.last_opened)
+        RETURNING last_opened AS lastOpened
+      `).get(copy.id, Date.now());
+      return send(response, 200, { lastOpened });
+    }
+    const { page, movedAt } = activity ?? {};
+    if (!Number.isSafeInteger(page) || page < 1 || !Number.isFinite(movedAt) || movedAt <= 0) {
+      return send(response, 400, { error: 'Vị trí đọc không hợp lệ.' });
+    }
+    db.prepare(`
+      INSERT INTO reading_activity (pdf_id, page, moved_at) VALUES (?, ?, ?)
+      ON CONFLICT(pdf_id) DO UPDATE SET page = excluded.page, moved_at = excluded.moved_at
+      WHERE excluded.moved_at >= reading_activity.moved_at
+    `).run(copy.id, page, Math.min(movedAt, Date.now()));
+    return send(response, 200, {});
+  }
+  if (method === 'GET' && id) {
+    const copy = db.prepare(`
+      SELECT bytes, COALESCE(page, 1) AS page
+      FROM pdfs LEFT JOIN reading_activity ON pdf_id = pdfs.id
+      WHERE pdfs.id = ? AND owner = ?
+    `).get(id, session.owner);
+    if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+    response.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment',
+      'X-Reading-Page': copy.page });
     return response.end(copy.bytes);
   }
   send(response, 404, { error: 'Không tìm thấy.' });

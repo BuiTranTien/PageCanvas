@@ -27,23 +27,29 @@ function twoPagePdf() {
   return Buffer.from(pdf);
 }
 
-test('a reader can reopen and navigate a private PDF', async ({ page, browser }) => {
-  async function authenticate(tab, email, action) {
-    await tab.goto('/');
-    await tab.getByLabel('Email').fill(email);
-    await tab.getByLabel('Mật khẩu').fill('password-for-tests');
-    await tab.getByRole('button', { name: action, exact: true }).click();
-    await expect(tab.getByRole('heading', { name: 'Thư viện riêng' })).toBeVisible();
-  }
+async function authenticate(tab, email, action) {
+  await tab.goto('/');
+  await tab.getByLabel('Email').fill(email);
+  await tab.getByLabel('Mật khẩu').fill('password-for-tests');
+  await tab.getByRole('button', { name: action, exact: true }).click();
+  await expect(tab.getByRole('heading', { name: 'Thư viện riêng' })).toBeVisible();
+}
 
+async function moveAndSync(page, button) {
+  const synced = page.waitForResponse('**/activity');
+  await page.getByRole('button', { name: button }).click();
+  expect((await synced).ok()).toBe(true);
+}
+
+test('a reader can reopen and navigate a private PDF', async ({ page, browser }) => {
   await authenticate(page, 'owner@example.com', 'Tạo tài khoản');
   const file = { name: 'Private.pdf', mimeType: 'application/pdf', buffer: twoPagePdf() };
   await page.getByLabel('Chọn PDF').setInputFiles(file);
   await page.getByRole('button', { name: 'Tải lên' }).click();
   await expect(page.getByText('First page', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Trang sau' }).click();
+  await moveAndSync(page, 'Trang sau');
   await expect(page.getByText('日本', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Trang trước' }).click();
+  await moveAndSync(page, 'Trang trước');
   await expect(page.getByText('First page', { exact: true })).toBeVisible();
   const link = page.url();
 
@@ -63,5 +69,54 @@ test('a reader can reopen and navigate a private PDF', async ({ page, browser })
     expect((await other.request.get('/api/pdfs/' + id)).status()).toBe(404);
   } finally {
     await other.close();
+  }
+});
+
+test('reading activity resumes across sessions and can move backward', async ({ page, browser }) => {
+  const email = 'resume@example.com';
+  await authenticate(page, email, 'Tạo tài khoản');
+  await page.getByLabel('Chọn PDF').setInputFiles({
+    name: 'Resume.pdf', mimeType: 'application/pdf', buffer: twoPagePdf(),
+  });
+  await page.getByRole('button', { name: 'Tải lên' }).click();
+  await expect(page.locator('#position')).toHaveText('1 / 2');
+  const visit = page.locator('#copies time');
+  await expect(visit).toHaveAttribute('datetime', /T/);
+  const firstVisit = await visit.getAttribute('datetime');
+  await moveAndSync(page, 'Trang sau');
+  await expect(page.locator('#position')).toHaveText('2 / 2');
+
+  const device = await browser.newPage();
+  try {
+    await authenticate(device, email, 'Đăng nhập');
+    await expect(device.locator('#copies time')).toHaveAttribute('datetime', firstVisit);
+    await device.getByRole('link', { name: 'Resume.pdf' }).click();
+    await expect(device.locator('#position')).toHaveText('2 / 2');
+    await expect(device.locator('#copies time')).not.toHaveAttribute('datetime', firstVisit);
+    await moveAndSync(page, 'Trang trước');
+    await expect(page.locator('#position')).toHaveText('1 / 2');
+
+    // Hold the older forward move until the newer backward move is saved.
+    const olderRequest = page.waitForRequest('**/activity');
+    const olderResponse = page.waitForResponse('**/activity');
+    const held = Promise.withResolvers();
+    await page.route('**/activity', async (route) => {
+      await held.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await page.getByRole('button', { name: 'Trang sau' }).click();
+      await olderRequest;
+      await expect(page.locator('#position')).toHaveText('2 / 2');
+      await moveAndSync(device, 'Trang trước');
+      await expect(device.locator('#position')).toHaveText('1 / 2');
+    } finally {
+      held.resolve();
+    }
+    expect((await olderResponse).ok()).toBe(true);
+    await page.reload();
+    await expect(page.locator('#position')).toHaveText('1 / 2');
+  } finally {
+    await device.close();
   }
 });

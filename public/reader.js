@@ -15,6 +15,7 @@ let uploadLimit;
 let loadingTask;
 let pdf;
 let pageNumber;
+let readingCopy;
 let viewVersion = 0;
 let renderVersion = 0;
 
@@ -26,6 +27,7 @@ function showError(message = '') {
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? undefined : {
     method: 'POST',
+    keepalive: path.endsWith('/activity'),
     headers: { 'X-PageCanvas': '1' },
     body,
   });
@@ -57,7 +59,9 @@ function closePdf() {
   reader.hidden = true;
 }
 
-async function renderPage(number) {
+async function renderPage(number, opened = false) {
+  const { id, activityPath } = readingCopy;
+  const movedAt = Date.now();
   const documentVersion = viewVersion;
   const render = ++renderVersion;
   const current = pdf;
@@ -85,11 +89,27 @@ async function renderPage(number) {
     reader.hidden = false;
     previous.disabled = number === 1;
     next.disabled = number === current.numPages;
+    const activity = opened ? { opened: true } : { page: number, movedAt };
+    void syncActivity(id, activityPath, activity, documentVersion, render);
   } catch (error) {
     if (documentVersion === viewVersion && render === renderVersion) {
       showError('Không thể hiển thị trang PDF.');
       previous.disabled = pageNumber === 1;
       next.disabled = pageNumber === current.numPages;
+    }
+  }
+}
+
+async function syncActivity(id, path, activity, documentVersion, render) {
+  try {
+    const response = await request(path, JSON.stringify(activity));
+    if (activity.opened) {
+      const { lastOpened } = await response.json();
+      showLastOpened(byId('copy-' + id), lastOpened);
+    }
+  } catch {
+    if (documentVersion === viewVersion && render === renderVersion) {
+      showError('Không thể đồng bộ hoạt động đọc.');
     }
   }
 }
@@ -101,27 +121,44 @@ async function openFromUrl() {
   const id = new URL(location.href).searchParams.get('pdf');
   if (!id || library.hidden) return;
   try {
-    const response = await request('/api/pdfs/' + encodeURIComponent(id));
+    const path = '/api/pdfs/' + encodeURIComponent(id);
+    const response = await request(path);
+    const savedPage = Number(response.headers.get('X-Reading-Page'));
     const data = await response.arrayBuffer();
     if (version !== viewVersion) return;
     loadingTask = loadPdf(data);
     const opened = await loadingTask.promise;
     if (version !== viewVersion) return;
     pdf = opened;
-    await renderPage(1);
+    readingCopy = { id, activityPath: path + '/activity' };
+    const resumePage = Number.isSafeInteger(savedPage) && savedPage >= 1 && savedPage <= opened.numPages
+      ? savedPage : 1;
+    await renderPage(resumePage, true);
   } catch (error) {
     if (version === viewVersion) showError(error.status ? error.message : 'Không thể đọc tệp PDF.');
   }
 }
 
+function showLastOpened(item, lastOpened) {
+  if (!item || lastOpened == null) return;
+  const time = item.querySelector('time') ?? document.createElement('time');
+  const date = new Date(lastOpened);
+  if (time.dateTime && Date.parse(time.dateTime) > lastOpened) return;
+  time.dateTime = date.toISOString();
+  time.textContent = 'Mở lần cuối: ' + date.toLocaleString('vi-VN');
+  if (!time.parentNode) item.append(' ', time);
+}
+
 async function refreshCopies() {
   const copies = await (await request('/api/pdfs')).json();
-  byId('copies').replaceChildren(...copies.map(({ id, name }) => {
+  byId('copies').replaceChildren(...copies.map(({ id, name, lastOpened }) => {
     const item = document.createElement('li');
+    item.id = 'copy-' + id;
     const link = document.createElement('a');
     link.href = '/?pdf=' + id;
     link.textContent = name;
     item.append(link);
+    showLastOpened(item, lastOpened);
     return item;
   }));
 }
