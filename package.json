@@ -6,7 +6,7 @@
     "node": ">=22.16"
   },
   "scripts": {
-    "start": "node server.js",
+    "start": "node --env-file-if-exists=.env server.js",
     "test": "playwright test",
     "check": "node --check server.js && node --check illustrations.js && node --check public/reader.js && node --check tests/reader.spec.js && node --check tests/illustrations.spec.js"
   },

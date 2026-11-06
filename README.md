@@ -25,23 +25,38 @@ npm test
 
 Set `PLAYWRIGHT_CHANNEL=msedge` to run the test with an installed Microsoft Edge browser.
 
-## Illustrations
+## Minh họa với Cloudflare Workers AI
 
-Set the OpenAI key in the server environment before starting:
+Ứng dụng gọi REST API của Workers AI từ máy chủ Node.js đang chạy tại máy của bạn. Dùng FLUX.1 schnell (`@cf/black-forest-labs/flux-1-schnell`) để tạo ảnh, và Llama 3.3 70B FP8 Fast (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`) để xét nội dung trang và tạo prompt tiếng Anh. Model văn bản hỗ trợ JSON Mode.
 
-```powershell
-$env:OPENAI_API_KEY = 'your-api-key'
-npm start
+### Cấu hình
+
+1. Mở Cloudflare Dashboard, chọn tài khoản rồi vào **Workers AI → Use REST API**.
+2. Chọn **Create a Workers AI API Token**, kiểm tra thông tin và tạo token. Nếu tạo token tùy chỉnh, cấp quyền **Workers AI - Read** và **Workers AI - Edit** cho tài khoản bạn dùng.
+3. Sao chép **Account ID** tại cùng trang.
+4. Nếu chưa có `.env`, sao chép `.env.example` thành `.env`. Nếu đã có, mở tệp hiện tại và thêm hai dòng bên dưới. Tự nhập giá trị trên máy của bạn.
+
+```dotenv
+CLOUDFLARE_ACCOUNT_ID=account_id_cua_ban
+CLOUDFLARE_API_TOKEN=api_token_cua_ban
 ```
 
-Opening a PDF page automatically assesses its extracted text with OpenAI and generates an illustration when it qualifies. The page text is sent to OpenAI for assessment, and its illustration prompt is sent for image generation. Blank and image-only pages are skipped locally. Headings, page numbers, headers and footers are excluded by the semantic assessment. One meaningful sentence or a passage alongside existing images can qualify.
+5. Dừng máy chủ bằng Ctrl+C rồi chạy `npm start`. Lệnh này tự nạp `.env`. Truy cập [PageCanvas](http://127.0.0.1:3000).
 
-The illustration panel shows assessment and generation progress. A job continues while the reader navigates away, and tabs share a job for the same copy and page. Completed PNGs are stored in SQLite under the private copy and remain available after restarting the application or reopening the same upload.
+`.env` được Git bỏ qua. `.env.example` chỉ chứa tên biến và model mặc định. Có thể dùng `CLOUDFLARE_TEXT_MODEL` để đổi model văn bản sang model hỗ trợ JSON Mode. `CLOUDFLARE_API_BASE_URL` dùng cho dịch vụ giả lập trong kiểm thử, mặc định là `https://api.cloudflare.com/client/v4`.
 
-The default models are `gpt-4o-mini` for assessment and `gpt-image-1` for generation. Override them with `OPENAI_TEXT_MODEL` and `OPENAI_IMAGE_MODEL`. `OPENAI_BASE_URL` defaults to `https://api.openai.com/v1` and can point to an OpenAI-compatible service. Keep the API key on the server.
+Workers AI Free có tổng hạn mức 10.000 Neurons mỗi ngày, dùng chung cho phân tích và tạo ảnh. Hạn mức làm mới lúc 00:00 UTC, tức 07:00 giờ Việt Nam. Khi hết hạn mức, yêu cầu tiếp theo có thể bị từ chối. Xem [giá và hạn mức](https://developers.cloudflare.com/workers-ai/platform/pricing/).
 
-Run one server process per SQLite database. After an interrupted job, the application marks it as failed on restart. This slice implements initial generation and saved results. Retry and regeneration are separate work.
+### Hành vi
 
-The illustration browser test uses a local OpenAI-compatible fixture service and exercises skipped pages, a qualifying single sentence, mixed text and images, overlapping tabs, navigation away, and saved-image reuse. It does not make paid API calls or assess the semantic accuracy of a live model.
+Văn bản được trích từ bản PDF đã lưu trên máy chủ và gửi tới Cloudflare để xét điều kiện. Tiêu đề, số trang, đầu trang và chân trang bị loại khỏi nội dung xét. Một câu có ý nghĩa hoặc văn bản đi cùng ảnh vẫn có thể đủ điều kiện. Trang trống và trang chỉ có ảnh được bỏ qua tại máy chủ.
 
-API references: [structured output](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses) and [image generation](https://developers.openai.com/api/reference/resources/images/methods/generate).
+Mỗi bản sao PDF và số trang có tối đa một công việc tạo minh họa. Các tab dùng chung công việc. Công việc tiếp tục khi bạn chuyển trang, và ảnh được lưu trong SQLite để dùng lại khi mở trang hoặc tải lại cùng tệp. Ảnh JPEG mới và PNG đã lưu đều được phục vụ với đúng loại nội dung, kèm kiểm tra quyền sở hữu tài khoản.
+
+Chạy một tiến trình máy chủ cho mỗi cơ sở dữ liệu SQLite. Công việc bị gián đoạn được đánh dấu thất bại sau khi khởi động lại. Trang đã thất bại từ lần cấu hình trước vẫn giữ trạng thái đó. Để thử cấu hình mới, dùng trang chưa từng được xử lý hoặc một PDF mới có nội dung khác. Retry và tạo lại ảnh thuộc phần việc tiếp theo.
+
+### Kiểm thử
+
+`npm test` dùng dịch vụ giả lập phản hồi theo định dạng Cloudflare. Kiểm thử bao gồm trang bị bỏ qua, một câu có ý nghĩa, trang có ảnh và văn bản, nhiều tab, chuyển trang khi đang tạo ảnh, phục hồi ảnh đã lưu, tải lại cùng tệp, JPEG/PNG và quyền truy cập riêng tư. Kiểm thử không gọi dịch vụ thật.
+
+Tài liệu chính thức gồm [cấu hình REST API](https://developers.cloudflare.com/workers-ai/get-started/rest-api/), [JSON Mode](https://developers.cloudflare.com/workers-ai/features/json-mode/), [model văn bản](https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/) và [FLUX.1 schnell](https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/).

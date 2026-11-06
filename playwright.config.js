@@ -7,7 +7,7 @@ export default defineConfig({
   },
   webServer: {
     command: 'node server.js',
-    env: { PORT: '4186', PAGECANVAS_DB: ':memory:', OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: 'http://127.0.0.1:4191' },
+    env: { PORT: '4186', PAGECANVAS_DB: ':memory:', CLOUDFLARE_ACCOUNT_ID: 'test-account', CLOUDFLARE_API_TOKEN: 'test-token', CLOUDFLARE_API_BASE_URL: 'http://127.0.0.1:4191' },
     port: 4186,
   },
 });

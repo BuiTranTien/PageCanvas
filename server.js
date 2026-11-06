@@ -185,7 +185,7 @@ async function handle(request, response) {
     if (method === 'GET' && imagePath) {
       const image = illustrations.image(pdfId, page);
       if (!image) return send(response, 404, { error: 'Không tìm thấy minh họa.' });
-      response.writeHead(200, { 'Content-Type': 'image/png' });
+      response.writeHead(200, { 'Content-Type': image[0] === 255 ? 'image/jpeg' : 'image/png' });
       return response.end(image);
     }
     if (imagePath) return send(response, 405, { error: 'Yêu cầu không hợp lệ.' });

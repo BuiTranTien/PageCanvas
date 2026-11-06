@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
 let imageRequests = 0;
+let jpeg;
 let complete;
 let provider;
 
@@ -35,21 +36,35 @@ function fixture() {
   return Buffer.from(pdf);
 }
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ browser }) => {
+  const tab = await browser.newPage();
+  jpeg = await tab.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
+  await tab.close();
   provider = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks));
     response.setHeader('Content-Type', 'application/json');
-    if (request.url === '/responses') {
-      const eligible = /fox|boat/.test(body.input);
-      response.end(JSON.stringify({ output: [{ content: [{
-        type: 'output_text', text: JSON.stringify({ eligible, prompt: eligible ? 'A forest scene' : '' }),
-      }] }] }));
-    } else {
+    if (request.headers.authorization !== 'Bearer test-token') {
+      response.writeHead(401);
+      return response.end(JSON.stringify({ success: false, errors: [{ code: 10000 }] }));
+    }
+    if (request.url === '/accounts/test-account/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast') {
+      const eligible = /fox|boat/.test(body.messages.find((message) => message.role === 'user').content);
+      response.end(JSON.stringify({ success: true, result: {
+        response: { eligible, prompt: eligible ? 'A forest scene' : '' },
+      } }));
+    } else if (request.url === '/accounts/test-account/ai/run/@cf/black-forest-labs/flux-1-schnell') {
       imageRequests++;
       await new Promise((resolve) => { complete = resolve; });
-      response.end(JSON.stringify({ data: [{ b64_json: png }] }));
+      response.end(JSON.stringify({ success: true, result: { image: imageRequests === 1 ? jpeg : png } }));
+    } else {
+      response.writeHead(404);
+      response.end(JSON.stringify({ success: false, errors: [{ code: 7000 }] }));
     }
   });
   await new Promise((resolve) => provider.listen(4191, '127.0.0.1', resolve));
@@ -89,6 +104,9 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   await page.reload();
   await expect(panel(page).getByRole('img')).toBeVisible();
   expect(imageRequests).toBe(1);
+  const jpegPath = await panel(page).getByRole('img').getAttribute('src');
+  expect((await page.request.get(jpegPath)).headers()['content-type']).toBe('image/jpeg');
+  await expect(panel(page).getByRole('img')).toHaveJSProperty('naturalWidth', 1);
   await page.getByRole('button', { name: 'Trang sau' }).click();
   await expect(panel(page)).toContainText('Đang tạo minh họa');
   await expect.poll(() => imageRequests).toBe(2);
