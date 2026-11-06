@@ -21,6 +21,7 @@ let pageNumber;
 let readingCopy;
 let viewVersion = 0;
 let renderVersion = 0;
+let illustrationTimer;
 
 function showError(message = '') {
   alert.textContent = message;
@@ -54,6 +55,8 @@ function loadPdf(data) {
 
 function closePdf() {
   viewVersion++;
+  clearTimeout(illustrationTimer);
+  byId('illustration').replaceChildren();
   if (loadingTask) void loadingTask.destroy().catch(() => {});
   loadingTask = undefined;
   pdf = undefined;
@@ -67,6 +70,8 @@ async function renderPage(number, opened = false) {
   const movedAt = Date.now();
   const documentVersion = viewVersion;
   const render = ++renderVersion;
+  clearTimeout(illustrationTimer);
+  byId('illustration').replaceChildren();
   const current = pdf;
   previous.disabled = true;
   next.disabled = true;
@@ -94,12 +99,41 @@ async function renderPage(number, opened = false) {
     next.disabled = number === current.numPages;
     const activity = opened ? { opened: true } : { page: number, movedAt };
     void syncActivity(id, activityPath, activity, documentVersion, render);
+    void showIllustration(id, number, documentVersion, render, true);
   } catch (error) {
     if (documentVersion === viewVersion && render === renderVersion) {
       showError('Không thể hiển thị trang PDF.');
       previous.disabled = pageNumber === 1;
       next.disabled = pageNumber === current.numPages;
     }
+  }
+}
+
+async function showIllustration(id, number, documentVersion, render, start = false) {
+  const panel = byId('illustration');
+  const current = () => documentVersion === viewVersion && render === renderVersion;
+  if (!current()) return;
+  const path = '/api/pdfs/' + id + '/pages/' + number + '/illustration';
+  if (start) panel.textContent = 'Đang kiểm tra nội dung trang…';
+  try {
+    const response = await request(path, start ? '' : undefined);
+    const { status } = await response.json();
+    if (!current()) return;
+    if (status === 'ready') {
+      const image = document.createElement('img');
+      image.src = path + '/image';
+      image.alt = 'Minh họa cho trang ' + number;
+      panel.replaceChildren(image);
+    } else if (status === 'skipped') {
+      panel.textContent = 'Trang này không có đủ văn bản để tạo minh họa';
+    } else if (status === 'failed') {
+      panel.textContent = 'Không thể tạo minh họa. Vui lòng thử lại sau.';
+    } else {
+      panel.textContent = status === 'generating' ? 'Đang tạo minh họa…' : 'Đang kiểm tra nội dung trang…';
+      illustrationTimer = setTimeout(() => void showIllustration(id, number, documentVersion, render), 1000);
+    }
+  } catch {
+    if (current()) panel.textContent = 'Không thể tải minh họa. Vui lòng mở lại trang.';
   }
 }
 

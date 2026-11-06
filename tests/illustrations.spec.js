@@ -1,0 +1,121 @@
+import { test, expect } from '@playwright/test';
+import { createServer } from 'node:http';
+
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+let imageRequests = 0;
+let complete;
+let provider;
+
+function fixture() {
+  const pages = [
+    '',
+    '/Im1 Do',
+    'BT /F1 24 Tf 20 200 Td (CHAPTER ONE) Tj ET',
+    'BT /F1 12 Tf 20 200 Td (A child watches a fox in the forest.) Tj ET',
+    '/Im1 Do BT /F1 12 Tf 20 200 Td (A boat floats across a moonlit lake.) Tj ET',
+  ];
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R] /Count 5 >>',
+    ...pages.map((_, i) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 8 0 R >> /XObject << /Im1 9 0 R >> >> /Contents ${10 + i} 0 R >>`),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length 7 >>\nstream\nff0000>\nendstream',
+    ...pages.map((content) => `<< /Length ${content.length} >>\nstream\n${content}\nendstream`),
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const start = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;
+  return Buffer.from(pdf);
+}
+
+test.beforeAll(async () => {
+  provider = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks));
+    response.setHeader('Content-Type', 'application/json');
+    if (request.url === '/responses') {
+      const eligible = /fox|boat/.test(body.input);
+      response.end(JSON.stringify({ output: [{ content: [{
+        type: 'output_text', text: JSON.stringify({ eligible, prompt: eligible ? 'A forest scene' : '' }),
+      }] }] }));
+    } else {
+      imageRequests++;
+      await new Promise((resolve) => { complete = resolve; });
+      response.end(JSON.stringify({ data: [{ b64_json: png }] }));
+    }
+  });
+  await new Promise((resolve) => provider.listen(4191, '127.0.0.1', resolve));
+});
+test.afterAll(async () => {
+  complete?.();
+  provider.closeAllConnections();
+  await new Promise((resolve) => provider.close(resolve));
+});
+
+test('eligible pages share a persistent illustration while skipped pages remain readable', async ({ page, context, browser }) => {
+  await page.goto('/');
+  await page.getByLabel('Email').fill('illustration@example.com');
+  await page.getByLabel('Mật khẩu').fill('test-password');
+  await page.getByRole('button', { name: 'Tạo tài khoản' }).click();
+  await page.getByLabel('Chọn PDF').setInputFiles({ name: 'Scenes.pdf', mimeType: 'application/pdf', buffer: fixture() });
+  await page.getByRole('button', { name: 'Tải lên' }).click();
+  const panel = (tab) => tab.getByRole('region', { name: 'Minh họa' });
+  for (let number = 1; number <= 3; number++) {
+    await expect(page.locator('#position')).toHaveText(`${number} / 5`);
+    await expect(panel(page)).toContainText('Trang này không có đủ văn bản để tạo minh họa');
+    await expect(panel(page).getByRole('button', { name: 'Retry' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Trang sau' }).click();
+  }
+  await expect(panel(page)).toContainText('Đang tạo minh họa');
+  await expect.poll(() => imageRequests).toBe(1);
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await expect(second.locator('#position')).toHaveText('4 / 5');
+  await expect(panel(second)).toContainText('Đang tạo minh họa');
+  expect(imageRequests).toBe(1);
+  await page.getByRole('button', { name: 'Trang trước' }).click();
+  complete();
+  await expect(panel(second).getByRole('img')).toBeVisible();
+  await page.getByRole('button', { name: 'Trang sau' }).click();
+  await expect(panel(page).getByRole('img')).toBeVisible();
+  await page.reload();
+  await expect(panel(page).getByRole('img')).toBeVisible();
+  expect(imageRequests).toBe(1);
+  await page.getByRole('button', { name: 'Trang sau' }).click();
+  await expect(panel(page)).toContainText('Đang tạo minh họa');
+  await expect.poll(() => imageRequests).toBe(2);
+  complete();
+  await expect(panel(page).getByRole('img')).toBeVisible();
+  await expect(panel(page).getByRole('img')).toHaveJSProperty('naturalWidth', 1);
+  const originalUrl = page.url();
+  const imagePath = await panel(page).getByRole('img').getAttribute('src');
+  await page.getByLabel('Chọn PDF').setInputFiles({ name: 'Same.pdf', mimeType: 'application/pdf', buffer: fixture() });
+  await page.getByRole('button', { name: 'Tải lên' }).click();
+  await expect(page).toHaveURL(originalUrl);
+  await expect(panel(page).getByRole('img')).toBeVisible();
+  expect(imageRequests).toBe(2);
+
+  const stranger = await browser.newPage();
+  try {
+    await stranger.goto('/');
+    await stranger.getByLabel('Email').fill('stranger@example.com');
+    await stranger.getByLabel('Mật khẩu').fill('test-password');
+    await stranger.getByRole('button', { name: 'Tạo tài khoản' }).click();
+    await expect(stranger.getByRole('heading', { name: 'Thư viện riêng' })).toBeVisible();
+    expect((await stranger.request.get(imagePath)).status()).toBe(404);
+    expect((await stranger.request.post(imagePath.replace('/image', ''), {
+      headers: { 'X-PageCanvas': '1' },
+    })).status()).toBe(404);
+  } finally {
+    await stranger.close();
+    await second.close();
+  }
+});

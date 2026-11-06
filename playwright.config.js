@@ -7,7 +7,7 @@ export default defineConfig({
   },
   webServer: {
     command: 'node server.js',
-    env: { PORT: '4186', PAGECANVAS_DB: ':memory:' },
+    env: { PORT: '4186', PAGECANVAS_DB: ':memory:', OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: 'http://127.0.0.1:4191' },
     port: 4186,
   },
 });

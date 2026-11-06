@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
+import { createIllustrations } from './illustrations.js';
 
 const deriveKey = promisify(scrypt);
 const db = new DatabaseSync(process.env.PAGECANVAS_DB || 'pagecanvas.sqlite', { timeout: 5000 });
@@ -30,6 +31,8 @@ db.exec(`
     moved_at REAL NOT NULL DEFAULT 0
   );
 `);
+
+const illustrations = createIllustrations(db);
 
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
@@ -170,6 +173,29 @@ async function handle(request, response) {
       .run(randomUUID(), session.owner, name, hash, bytes);
     const copy = db.prepare('SELECT id FROM pdfs WHERE owner = ? AND digest = ?').get(session.owner, hash);
     return send(response, 200, copy);
+  }
+
+  const illustrationPage = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/pages\/([1-9]\d*)\/illustration(\/image)?$/);
+  if (illustrationPage && (method === 'GET' || method === 'POST')) {
+    const [, pdfId, pageText, imagePath] = illustrationPage;
+    const page = Number(pageText);
+    if (!Number.isSafeInteger(page)) return send(response, 400, { error: 'Trang không hợp lệ.' });
+    const copy = db.prepare('SELECT id FROM pdfs WHERE id = ? AND owner = ?').get(pdfId, session.owner);
+    if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+    if (method === 'GET' && imagePath) {
+      const image = illustrations.image(pdfId, page);
+      if (!image) return send(response, 404, { error: 'Không tìm thấy minh họa.' });
+      response.writeHead(200, { 'Content-Type': 'image/png' });
+      return response.end(image);
+    }
+    if (imagePath) return send(response, 405, { error: 'Yêu cầu không hợp lệ.' });
+    let result = illustrations.get(pdfId, page);
+    if (method === 'POST' && !result) {
+      const { bytes } = db.prepare('SELECT bytes FROM pdfs WHERE id = ?').get(pdfId);
+      result = illustrations.open(pdfId, page, bytes);
+    }
+    if (!result) return send(response, 404, { error: 'Không tìm thấy minh họa.' });
+    return send(response, 200, { status: result.status });
   }
 
   const id = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})$/)?.[1];
