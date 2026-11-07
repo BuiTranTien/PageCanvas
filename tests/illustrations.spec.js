@@ -148,6 +148,21 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   await expect(panel(page).getByRole('img')).toBeVisible();
   expect(imageRequests).toBe(5);
 
+  const savedImage = await (await page.request.get(imagePath)).body();
+  await page.locator('#copies').getByRole('button', { name: 'Lưu PDF', exact: true }).click();
+  await page.getByRole('button', { name: 'Xóa lịch sử đọc' }).click();
+  await expect(page.locator('#copies time')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'PDF đã lưu' }).getByRole('link')).toBeVisible();
+  await page.locator('#copies').getByRole('link').click();
+  await expect(page.locator('#position')).toHaveText('1 / 5');
+  for (let number = 1; number < 5; number++) {
+    await page.getByRole('button', { name: 'Trang sau' }).click();
+    await expect(page.locator('#position')).toHaveText(`${number + 1} / 5`);
+  }
+  await expect(panel(page).getByRole('img')).toHaveJSProperty('naturalWidth', 1);
+  expect(await (await page.request.get(await panel(page).getByRole('img').getAttribute('src'))).body()).toEqual(savedImage);
+  expect(imageRequests).toBe(5);
+
   const stranger = await browser.newPage();
   try {
     await stranger.goto('/');

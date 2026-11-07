@@ -32,6 +32,9 @@ db.exec(`
   );
 `);
 
+if (!db.prepare('PRAGMA table_info(pdfs)').all().some((column) => column.name === 'history_version')) {
+  db.exec('ALTER TABLE pdfs ADD COLUMN history_version INTEGER NOT NULL DEFAULT 0');
+}
 const illustrations = createIllustrations(db);
 
 const assets = new Map([
@@ -216,6 +219,22 @@ async function handle(request, response) {
     return send(response, 200, {});
   }
 
+  const historyId = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/clear-history$/)?.[1];
+  if (method === 'POST' && historyId) {
+    const copy = db.prepare('SELECT id FROM pdfs WHERE id = ? AND owner = ?').get(historyId, session.owner);
+    if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE pdfs SET history_version = history_version + 1 WHERE id = ?').run(copy.id);
+      db.prepare('DELETE FROM reading_activity WHERE pdf_id = ?').run(copy.id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return send(response, 200, {});
+  }
+
   const activityId = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/activity$/)?.[1];
   if (method === 'POST' && activityId) {
     const body = await readBody(request, 1024);
@@ -225,8 +244,9 @@ async function handle(request, response) {
     } catch {
       return send(response, 400, { error: 'Hoạt động đọc không hợp lệ.' });
     }
-    const copy = db.prepare('SELECT id FROM pdfs WHERE id = ? AND owner = ?').get(activityId, session.owner);
+    const copy = db.prepare('SELECT id, history_version FROM pdfs WHERE id = ? AND owner = ?').get(activityId, session.owner);
     if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+    if (activity?.historyVersion !== copy.history_version) return send(response, 200, {});
     if (activity?.opened === true) {
       const { lastOpened } = db.prepare(`
         INSERT INTO reading_activity (pdf_id, last_opened) VALUES (?, ?)
@@ -248,13 +268,13 @@ async function handle(request, response) {
   }
   if (method === 'GET' && id) {
     const copy = db.prepare(`
-      SELECT bytes, COALESCE(page, 1) AS page
+      SELECT bytes, history_version, COALESCE(page, 1) AS page
       FROM pdfs LEFT JOIN reading_activity ON reading_activity.pdf_id = pdfs.id
       WHERE pdfs.id = ? AND owner = ?
     `).get(id, session.owner);
     if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.' });
     response.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment',
-      'X-Reading-Page': copy.page });
+      'X-Reading-Page': copy.page, 'X-History-Version': copy.history_version });
     return response.end(copy.bytes);
   }
   send(response, 404, { error: 'Không tìm thấy.' });

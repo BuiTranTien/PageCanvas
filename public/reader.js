@@ -153,10 +153,10 @@ async function showIllustration(id, number, documentVersion, render, start = fal
 
 async function syncActivity(id, path, activity, documentVersion, render) {
   try {
-    const response = await request(path, JSON.stringify(activity));
+    const response = await request(path, JSON.stringify({ ...activity, historyVersion: readingCopy.historyVersion }));
     if (activity.opened) {
       const { lastOpened } = await response.json();
-      showLastOpened(byId('copy-' + id), lastOpened);
+      if (documentVersion === viewVersion) showLastOpened(byId('copy-' + id), lastOpened);
     }
   } catch {
     if (documentVersion === viewVersion && render === renderVersion) {
@@ -175,13 +175,14 @@ async function openFromUrl() {
     const path = '/api/pdfs/' + encodeURIComponent(id);
     const response = await request(path);
     const savedPage = Number(response.headers.get('X-Reading-Page'));
+    const historyVersion = Number(response.headers.get('X-History-Version'));
     const data = await response.arrayBuffer();
     if (version !== viewVersion) return;
     loadingTask = loadPdf(data);
     const opened = await loadingTask.promise;
     if (version !== viewVersion) return;
     pdf = opened;
-    readingCopy = { id, activityPath: path + '/activity' };
+    readingCopy = { id, activityPath: path + '/activity', historyVersion };
     const resumePage = Number.isSafeInteger(savedPage) && savedPage >= 1 && savedPage <= opened.numPages
       ? savedPage : 1;
     await renderPage(resumePage, true);
@@ -251,6 +252,18 @@ function makeCopyRow(copy) {
     }
   });
   item.append(copyLink(copy), ' ', button);
+  const clear = document.createElement('button');
+  clear.textContent = 'Xóa lịch sử đọc';
+  clear.addEventListener('click', () => void submit(item, async () => {
+    await request('/api/pdfs/' + id + '/clear-history', '');
+    if (new URL(location.href).searchParams.get('pdf') === id) {
+      closePdf();
+      history.replaceState(null, '', '/');
+    }
+    saveRevision++;
+    await refreshCopies();
+  }));
+  item.append(' ', clear);
   showLastOpened(item, lastOpened);
   return item;
 }

@@ -60,3 +60,5 @@ Chạy một tiến trình máy chủ cho mỗi cơ sở dữ liệu SQLite. Cô
 `npm test` dùng dịch vụ giả lập phản hồi theo định dạng Cloudflare. Kiểm thử bao gồm trang bị bỏ qua, một câu có ý nghĩa, trang có ảnh và văn bản, nhiều tab, chuyển trang khi đang tạo ảnh, phục hồi ảnh đã lưu, tải lại cùng tệp, JPEG/PNG và quyền truy cập riêng tư. Kiểm thử không gọi dịch vụ thật.
 
 Tài liệu chính thức gồm [cấu hình REST API](https://developers.cloudflare.com/workers-ai/get-started/rest-api/), [JSON Mode](https://developers.cloudflare.com/workers-ai/features/json-mode/), [model văn bản](https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/) và [FLUX.1 schnell](https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/).
+
+Chọn **Xóa lịch sử đọc** bên cạnh PDF để xóa lần mở gần nhất và vị trí đọc. PDF, trạng thái lưu và ảnh minh họa được giữ lại. Nếu PDF đang mở, ứng dụng trở về thư viện; lần mở tiếp theo bắt đầu từ trang một và ghi nhận lượt đọc mới. Cập nhật từ phiên đọc cũ không thể khôi phục lịch sử đã xóa; thiết bị đó cần mở lại PDF để tiếp tục đồng bộ.

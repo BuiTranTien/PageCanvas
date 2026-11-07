@@ -179,3 +179,59 @@ test('saved PDFs sync across sessions and identical uploads reuse the copy', asy
     await device.close();
   }
 });
+
+test('clearing reading history retains the saved PDF and reopens at page one', async ({ page }) => {
+  await authenticate(page, 'clear@example.com', 'Tạo tài khoản');
+  await page.getByLabel('Chọn PDF').setInputFiles({ name: 'Clear.pdf', mimeType: 'application/pdf', buffer: twoPagePdf() });
+  await page.getByRole('button', { name: 'Tải lên' }).click();
+  await expect(page.locator('#position')).toHaveText('1 / 2');
+  const row = page.locator('#copies li').filter({ hasText: 'Clear.pdf' });
+  await row.getByRole('button', { name: 'Lưu PDF', exact: true }).click();
+  await moveAndSync(page, 'Trang sau');
+  await expect(row.locator('time')).toBeVisible();
+  await row.getByRole('button', { name: 'Xóa lịch sử đọc', exact: true }).click();
+  await expect(row.locator('time')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'PDF đã lưu' }).getByRole('link', { name: 'Clear.pdf' })).toBeVisible();
+  await page.goto('/');
+  await expect(row.locator('time')).toHaveCount(0);
+  await row.getByRole('link').click();
+  await expect(page.locator('#position')).toHaveText('1 / 2');
+  await expect(row.locator('time')).toBeVisible();
+});
+
+test('a reconnecting reader cannot restore cleared history', async ({ page, browser }) => {
+  await authenticate(page, 'stale-clear@example.com', 'Tạo tài khoản');
+  await page.getByLabel('Chọn PDF').setInputFiles({ name: 'Stale.pdf', mimeType: 'application/pdf', buffer: twoPagePdf() });
+  await page.getByRole('button', { name: 'Tải lên' }).click();
+  await expect(page.locator('#copies time')).toBeVisible();
+  const url = page.url();
+  const device = await browser.newPage();
+  const held = Promise.withResolvers();
+  const pending = [];
+  try {
+    await authenticate(device, 'stale-clear@example.com', 'Đăng nhập');
+    await device.route('**/activity', async (route) => {
+      pending.push(route.request().postDataJSON());
+      await held.promise;
+      await route.continue();
+    });
+    await device.goto(url);
+    await expect.poll(() => pending.length).toBe(1);
+    await device.getByRole('button', { name: 'Trang sau' }).click();
+    await expect.poll(() => pending.length).toBe(2);
+    await page.getByRole('button', { name: 'Xóa lịch sử đọc' }).click();
+    await expect(page.locator('#copies time')).toHaveCount(0);
+    const responses = [];
+    device.on('response', (response) => { if (response.url().endsWith('/activity')) responses.push(response); });
+    held.resolve();
+    await expect.poll(() => responses.length).toBe(2);
+    await page.goto('/');
+    await expect(page.locator('#copies time')).toHaveCount(0);
+    await page.locator('#copies').getByRole('link', { name: 'Stale.pdf' }).click();
+    await expect(page.locator('#position')).toHaveText('1 / 2');
+    await expect(page.locator('#copies time')).toBeVisible();
+  } finally {
+    held.resolve();
+    await device.close();
+  }
+});
