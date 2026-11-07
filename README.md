@@ -53,7 +53,7 @@ Văn bản được trích từ bản PDF đã lưu trên máy chủ và gửi t
 
 Mỗi bản sao PDF và số trang có tối đa một công việc tạo minh họa. Các tab dùng chung công việc. Công việc tiếp tục khi bạn chuyển trang, và ảnh được lưu trong SQLite để dùng lại khi mở trang hoặc tải lại cùng tệp. Ảnh JPEG mới và PNG đã lưu đều được phục vụ với đúng loại nội dung, kèm kiểm tra quyền sở hữu tài khoản.
 
-Chạy một tiến trình máy chủ cho mỗi cơ sở dữ liệu SQLite. Công việc bị gián đoạn được đánh dấu thất bại sau khi khởi động lại. Trang đã thất bại từ lần cấu hình trước vẫn giữ trạng thái đó. Để thử cấu hình mới, dùng trang chưa từng được xử lý hoặc một PDF mới có nội dung khác. Retry và tạo lại ảnh thuộc phần việc tiếp theo.
+Chạy một tiến trình máy chủ cho mỗi cơ sở dữ liệu SQLite. Công việc bị gián đoạn được đánh dấu thất bại sau khi khởi động lại. Trang đã thất bại từ lần cấu hình trước vẫn giữ trạng thái đó. Chọn Retry để thử lại trang thất bại. Chọn Tạo lại để thay ảnh đã lưu; ảnh cũ vẫn hiển thị trong khi tạo và khi thất bại, cho đến khi ảnh mới thành công.
 
 ### Kiểm thử
 

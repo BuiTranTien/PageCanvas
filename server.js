@@ -190,12 +190,13 @@ async function handle(request, response) {
     }
     if (imagePath) return send(response, 405, { error: 'Yêu cầu không hợp lệ.' });
     let result = illustrations.get(pdfId, page);
-    if (method === 'POST' && !result) {
+    if (method === 'POST') {
+      const action = (await readBody(request, 16)).toString();
       const { bytes } = db.prepare('SELECT bytes FROM pdfs WHERE id = ?').get(pdfId);
-      result = illustrations.open(pdfId, page, bytes);
+      result = action === 'retry' ? illustrations.retry(pdfId, page, bytes) : illustrations.open(pdfId, page, bytes);
     }
     if (!result) return send(response, 404, { error: 'Không tìm thấy minh họa.' });
-    return send(response, 200, { status: result.status });
+    return send(response, 200, { status: result.status, hasImage: Boolean(result.hasImage) });
   }
 
   const id = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})$/)?.[1];

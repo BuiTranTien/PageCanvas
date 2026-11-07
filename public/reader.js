@@ -109,31 +109,45 @@ async function renderPage(number, opened = false) {
   }
 }
 
-async function showIllustration(id, number, documentVersion, render, start = false) {
+async function showIllustration(id, number, documentVersion, render, start = false, retry = false) {
   const panel = byId('illustration');
   const current = () => documentVersion === viewVersion && render === renderVersion;
   if (!current()) return;
   const path = '/api/pdfs/' + id + '/pages/' + number + '/illustration';
-  if (start) panel.textContent = 'Đang kiểm tra nội dung trang…';
+  if (start && !retry) panel.textContent = 'Đang kiểm tra nội dung trang…';
   try {
-    const response = await request(path, start ? '' : undefined);
-    const { status } = await response.json();
+    const response = await request(path, retry ? 'retry' : start ? '' : undefined);
+    const { status, hasImage } = await response.json();
     if (!current()) return;
-    if (status === 'ready') {
-      const image = document.createElement('img');
+    let image = panel.querySelector('img');
+    if (hasImage && !image) {
+      image = document.createElement('img');
       image.src = path + '/image';
       image.alt = 'Minh họa cho trang ' + number;
-      panel.replaceChildren(image);
-    } else if (status === 'skipped') {
-      panel.textContent = 'Trang này không có đủ văn bản để tạo minh họa';
-    } else if (status === 'failed') {
-      panel.textContent = 'Không thể tạo minh họa. Vui lòng thử lại sau.';
-    } else {
-      panel.textContent = status === 'generating' ? 'Đang tạo minh họa…' : 'Đang kiểm tra nội dung trang…';
+    }
+    if (status === 'ready' && image) image.src = path + '/image?v=' + Date.now();
+    panel.replaceChildren(...(image ? [image] : []));
+    const message = document.createElement('p');
+    message.textContent = status === 'skipped' ? 'Trang này không có đủ văn bản để tạo minh họa'
+      : status === 'failed' ? 'Không thể tạo minh họa. Vui lòng thử lại.'
+      : status === 'ready' ? '' : status === 'generating' ? 'Đang tạo minh họa…' : 'Đang kiểm tra nội dung trang…';
+    panel.append(message);
+    if (status === 'failed' || status === 'ready') {
+      const button = document.createElement('button');
+      button.textContent = status === 'failed' ? 'Retry' : 'Tạo lại';
+      button.addEventListener('click', () => {
+        button.disabled = true;
+        void showIllustration(id, number, documentVersion, render, true, true);
+      });
+      panel.append(button);
+    } else if (status !== 'skipped') {
       illustrationTimer = setTimeout(() => void showIllustration(id, number, documentVersion, render), 1000);
     }
   } catch {
-    if (current()) panel.textContent = 'Không thể tải minh họa. Vui lòng mở lại trang.';
+    if (current()) {
+      const image = panel.querySelector('img');
+      panel.replaceChildren(...(image ? [image] : []), 'Không thể tải minh họa. Vui lòng mở lại trang.');
+    }
   }
 }
 

@@ -115,12 +115,17 @@ export function createIllustrations(db) {
       if (claimed.changes) void generate(id, page, bytes);
       return this.get(id, page);
     },
+    retry(id, page, bytes) {
+      const claimed = db.prepare("UPDATE illustrations SET status = 'assessing' WHERE pdf_id = ? AND page = ? AND status IN ('failed', 'ready')").run(id, page);
+      if (claimed.changes) void generate(id, page, bytes);
+      return this.get(id, page);
+    },
     image(id, page) {
-      return db.prepare("SELECT image FROM illustrations WHERE pdf_id = ? AND page = ? AND status = 'ready'")
+      return db.prepare("SELECT image FROM illustrations WHERE pdf_id = ? AND page = ?")
         .get(id, page)?.image;
     },
     get(id, page) {
-      return db.prepare('SELECT status FROM illustrations WHERE pdf_id = ? AND page = ?').get(id, page);
+      return db.prepare('SELECT status, image IS NOT NULL AS hasImage FROM illustrations WHERE pdf_id = ? AND page = ?').get(id, page);
     },
   };
 }

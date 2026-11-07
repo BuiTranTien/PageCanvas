@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
 let imageRequests = 0;
+let fail = false;
 let jpeg;
 let complete;
 let provider;
@@ -61,7 +62,7 @@ test.beforeAll(async ({ browser }) => {
     } else if (request.url === '/accounts/test-account/ai/run/@cf/black-forest-labs/flux-1-schnell') {
       imageRequests++;
       await new Promise((resolve) => { complete = resolve; });
-      response.end(JSON.stringify({ success: true, result: { image: imageRequests === 1 ? jpeg : png } }));
+      response.end(JSON.stringify(fail ? { success: false } : { success: true, result: { image: imageRequests === 1 || imageRequests >= 5 ? jpeg : png } }));
     } else {
       response.writeHead(404);
       response.end(JSON.stringify({ success: false, errors: [{ code: 7000 }] }));
@@ -76,6 +77,7 @@ test.afterAll(async () => {
 });
 
 test('eligible pages share a persistent illustration while skipped pages remain readable', async ({ page, context, browser }) => {
+  test.setTimeout(60_000);
   await page.goto('/');
   await page.getByLabel('Email').fill('illustration@example.com');
   await page.getByLabel('Mật khẩu').fill('test-password');
@@ -110,16 +112,41 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   await page.getByRole('button', { name: 'Trang sau' }).click();
   await expect(panel(page)).toContainText('Đang tạo minh họa');
   await expect.poll(() => imageRequests).toBe(2);
+  fail = true;
+  complete();
+  await expect(panel(page).getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(panel(page).getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  expect(imageRequests).toBe(2);
+  await panel(page).getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(panel(page)).toContainText('Đang tạo minh họa');
+  fail = false;
   complete();
   await expect(panel(page).getByRole('img')).toBeVisible();
   await expect(panel(page).getByRole('img')).toHaveJSProperty('naturalWidth', 1);
+  await panel(page).getByRole('button', { name: 'Tạo lại' }).click();
+  await expect(panel(page)).toContainText('Đang tạo minh họa');
+  await expect(panel(page).getByRole('img')).toBeVisible();
+  fail = true;
+  complete();
+  await expect(panel(page).getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(panel(page).getByRole('img')).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  expect(imageRequests).toBe(4);
+  await panel(page).getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(panel(page)).toContainText('Đang tạo minh họa');
+  fail = false;
+  complete();
+  await expect(panel(page).getByRole('button', { name: 'Tạo lại' })).toBeVisible();
+  expect((await page.request.get(await panel(page).getByRole('img').getAttribute('src'))).headers()['content-type']).toBe('image/jpeg');
   const originalUrl = page.url();
   const imagePath = await panel(page).getByRole('img').getAttribute('src');
   await page.getByLabel('Chọn PDF').setInputFiles({ name: 'Same.pdf', mimeType: 'application/pdf', buffer: fixture() });
   await page.getByRole('button', { name: 'Tải lên' }).click();
   await expect(page).toHaveURL(originalUrl);
   await expect(panel(page).getByRole('img')).toBeVisible();
-  expect(imageRequests).toBe(2);
+  expect(imageRequests).toBe(5);
 
   const stranger = await browser.newPage();
   try {
