@@ -235,3 +235,50 @@ test('a reconnecting reader cannot restore cleared history', async ({ page, brow
     await device.close();
   }
 });
+
+test('reader confirms deletion and reupload creates a fresh private copy', async ({ page, browser }) => {
+  await authenticate(page, 'delete@example.com', 'Tạo tài khoản');
+  const file = { name: 'Delete.pdf', mimeType: 'application/pdf', buffer: twoPagePdf() };
+  await page.getByLabel('Chọn PDF').setInputFiles(file);
+  await page.getByRole('button', { name: 'Tải lên' }).click();
+  await expect(page.locator('#copies time')).toBeVisible();
+  const oldUrl = page.url();
+  const oldId = new URL(oldUrl).searchParams.get('pdf');
+  await page.getByRole('button', { name: 'Lưu PDF', exact: true }).click();
+  await moveAndSync(page, 'Trang sau');
+  page.once('dialog', async (dialog) => {
+    expect(dialog.message()).toContain('ảnh minh họa');
+    expect(dialog.message()).toContain('Delete.pdf');
+    await dialog.dismiss();
+  });
+  await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();
+  await expect(page.locator('#copies li')).toHaveCount(1);
+  const device = await browser.newPage();
+  const held = Promise.withResolvers();
+  try {
+    await authenticate(device, 'delete@example.com', 'Đăng nhập');
+    await device.goto(oldUrl);
+    await expect(device.locator('#position')).toHaveText('2 / 2');
+    const pending = device.waitForRequest('**/activity');
+    await device.route('**/activity', async (route) => { await held.promise; await route.continue(); });
+    await device.getByRole('button', { name: 'Trang trước' }).click();
+    await pending;
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();
+    await expect(page.locator('#copies li')).toHaveCount(0);
+    await expect(page.locator('#saved-copies li')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Trình đọc PDF' })).toBeHidden();
+    await page.getByLabel('Chọn PDF').setInputFiles(file);
+    await page.getByRole('button', { name: 'Tải lên' }).click();
+    await expect(page.locator('#position')).toHaveText('1 / 2');
+    await expect(page).not.toHaveURL(oldUrl);
+    await expect(page.getByRole('button', { name: 'Lưu PDF', exact: true })).toBeVisible();
+    const stale = device.waitForResponse('**/activity');
+    held.resolve();
+    expect((await stale).status()).toBe(404);
+    expect((await page.request.get('/api/pdfs/' + oldId)).status()).toBe(404);
+    await page.reload();
+    await expect(page.locator('#position')).toHaveText('1 / 2');
+    await expect(page.locator('#copies li')).toHaveCount(1);
+  } finally { held.resolve(); await device.close(); }
+});

@@ -62,3 +62,5 @@ Chạy một tiến trình máy chủ cho mỗi cơ sở dữ liệu SQLite. Cô
 Tài liệu chính thức gồm [cấu hình REST API](https://developers.cloudflare.com/workers-ai/get-started/rest-api/), [JSON Mode](https://developers.cloudflare.com/workers-ai/features/json-mode/), [model văn bản](https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/) và [FLUX.1 schnell](https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/).
 
 Chọn **Xóa lịch sử đọc** bên cạnh PDF để xóa lần mở gần nhất và vị trí đọc. PDF, trạng thái lưu và ảnh minh họa được giữ lại. Nếu PDF đang mở, ứng dụng trở về thư viện; lần mở tiếp theo bắt đầu từ trang một và ghi nhận lượt đọc mới. Cập nhật từ phiên đọc cũ không thể khôi phục lịch sử đã xóa; thiết bị đó cần mở lại PDF để tiếp tục đồng bộ.
+
+Chọn **Xóa PDF** và xác nhận để xóa bản sao, trạng thái lưu, lượt đọc, vị trí đọc và tất cả ảnh minh họa. Hủy xác nhận giữ nguyên dữ liệu. Tác vụ tạo ảnh hoặc cập nhật từ thiết bị cũ không thể khôi phục bản đã xóa. Tải lại cùng tệp sau khi xóa tạo bản sao mới.

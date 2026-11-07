@@ -8,6 +8,7 @@ import { createIllustrations } from './illustrations.js';
 const deriveKey = promisify(scrypt);
 const db = new DatabaseSync(process.env.PAGECANVAS_DB || 'pagecanvas.sqlite', { timeout: 5000 });
 db.exec(`
+  PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, password BLOB NOT NULL
   );
@@ -195,7 +196,9 @@ async function handle(request, response) {
     let result = illustrations.get(pdfId, page);
     if (method === 'POST') {
       const action = (await readBody(request, 16)).toString();
-      const { bytes } = db.prepare('SELECT bytes FROM pdfs WHERE id = ?').get(pdfId);
+      const copyBytes = db.prepare('SELECT bytes FROM pdfs WHERE id = ? AND owner = ?').get(pdfId, session.owner);
+      if (!copyBytes) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+      const { bytes } = copyBytes;
       result = action === 'retry' ? illustrations.retry(pdfId, page, bytes) : illustrations.open(pdfId, page, bytes);
     }
     if (!result) return send(response, 404, { error: 'Không tìm thấy minh họa.' });
@@ -203,6 +206,12 @@ async function handle(request, response) {
   }
 
   const id = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})$/)?.[1];
+  const deleteId = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/delete$/)?.[1];
+  if (method === 'POST' && deleteId) {
+    const removed = db.prepare('DELETE FROM pdfs WHERE id = ? AND owner = ?').run(deleteId, session.owner);
+    if (!removed.changes) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+    return send(response, 200, {});
+  }
   const savedId = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/save$/)?.[1];
   if (method === 'POST' && savedId) {
     const saved = (await readBody(request, 16)).toString();

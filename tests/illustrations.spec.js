@@ -179,3 +179,48 @@ test('eligible pages share a persistent illustration while skipped pages remain 
     await second.close();
   }
 });
+
+test('deletion removes illustrations and late generation cannot attach to a reupload', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Email').fill('delete-images@example.com');
+  await page.getByLabel('Mật khẩu').fill('test-password');
+  await page.getByRole('button', { name: 'Tạo tài khoản' }).click();
+  const startingRequests = imageRequests;
+  fail = false;
+  const file = { name: 'Delete-scenes.pdf', mimeType: 'application/pdf', buffer: fixture() };
+  const upload = async () => {
+    await page.getByLabel('Chọn PDF').setInputFiles(file);
+    await page.getByRole('button', { name: 'Tải lên' }).click();
+    await expect(page.locator('#position')).toHaveText('1 / 5');
+  };
+  const moveToFour = async () => {
+    for (let number = 1; number < 4; number++) {
+      await page.getByRole('button', { name: 'Trang sau' }).click();
+      await expect(page.locator('#position')).toHaveText(`${number + 1} / 5`);
+    }
+  };
+  await upload();
+  await moveToFour();
+  await expect.poll(() => imageRequests).toBe(startingRequests + 1);
+  const oldJob = complete;
+  const oldUrl = page.url();
+  const oldId = new URL(oldUrl).searchParams.get('pdf');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();
+  await expect(page.locator('#copies li')).toHaveCount(0);
+  await upload();
+  await expect(page).not.toHaveURL(oldUrl);
+  await moveToFour();
+  await expect.poll(() => imageRequests).toBe(startingRequests + 2);
+  const freshJob = complete;
+  oldJob();
+  await expect(page.locator('#illustration')).toContainText('Đang tạo minh họa');
+  expect((await page.request.get(`/api/pdfs/${oldId}/pages/4/illustration/image`)).status()).toBe(404);
+  freshJob();
+  await expect(page.locator('#illustration img')).toHaveJSProperty('naturalWidth', 1);
+  const imagePath = await page.locator('#illustration img').getAttribute('src');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();
+  await expect(page.locator('#copies li')).toHaveCount(0);
+  expect((await page.request.get(imagePath)).status()).toBe(404);
+});

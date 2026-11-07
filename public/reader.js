@@ -222,6 +222,15 @@ function saveLabel(saved) {
   return saved ? 'Bỏ lưu PDF' : 'Lưu PDF';
 }
 
+async function resetCopyView(id) {
+  if (new URL(location.href).searchParams.get('pdf') === id) {
+    closePdf();
+    history.replaceState(null, '', '/');
+  }
+  saveRevision++;
+  await refreshCopies();
+}
+
 function makeCopyRow(copy) {
   const { id, lastOpened } = copy;
   const item = document.createElement('li');
@@ -256,14 +265,19 @@ function makeCopyRow(copy) {
   clear.textContent = 'Xóa lịch sử đọc';
   clear.addEventListener('click', () => void submit(item, async () => {
     await request('/api/pdfs/' + id + '/clear-history', '');
-    if (new URL(location.href).searchParams.get('pdf') === id) {
-      closePdf();
-      history.replaceState(null, '', '/');
-    }
-    saveRevision++;
-    await refreshCopies();
+    await resetCopyView(id);
   }));
   item.append(' ', clear);
+  const remove = document.createElement('button');
+  remove.textContent = 'Xóa PDF';
+  remove.addEventListener('click', () => {
+    if (!confirm(`Xóa “${copy.name}”, trạng thái lưu, lịch sử đọc và tất cả ảnh minh họa của PDF này?`)) return;
+    void submit(item, async () => {
+      await request('/api/pdfs/' + id + '/delete', '');
+      await resetCopyView(id);
+    });
+  });
+  item.append(' ', remove);
   showLastOpened(item, lastOpened);
   return item;
 }
