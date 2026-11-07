@@ -282,3 +282,12 @@ test('reader confirms deletion and reupload creates a fresh private copy', async
     await expect(page.locator('#copies li')).toHaveCount(1);
   } finally { held.resolve(); await device.close(); }
 });
+
+test('PDF decoder resources are served with browser-compatible content types', async ({ request }) => {
+  const script = await request.get('/pdf-resources/wasm/openjpeg_nowasm_fallback.js');
+  expect(script.ok()).toBe(true);
+  expect(script.headers()['content-type']).toBe('text/javascript');
+  const wasm = await request.get('/pdf-resources/wasm/openjpeg.wasm');
+  expect(wasm.ok()).toBe(true);
+  expect(wasm.headers()['content-type']).toBe('application/wasm');
+});

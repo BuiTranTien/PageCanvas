@@ -77,7 +77,7 @@ test.afterAll(async () => {
 });
 
 test('eligible pages share a persistent illustration while skipped pages remain readable', async ({ page, context, browser }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   await page.goto('/');
   await page.getByLabel('Email').fill('illustration@example.com');
   await page.getByLabel('Mật khẩu').fill('test-password');
@@ -149,6 +149,13 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   expect(imageRequests).toBe(5);
 
   const savedImage = await (await page.request.get(imagePath)).body();
+  await page.locator('#copies').getByRole('button', { name: 'Lưu PDF', exact: true }).click();
+  await page.locator('#copies').getByRole('button', { name: 'Bỏ lưu PDF', exact: true }).click();
+  await expect(page.locator('#saved-copies li')).toHaveCount(0);
+  await expect(page.locator('#copies time')).toBeVisible();
+  expect(await (await page.request.get(imagePath)).body()).toEqual(savedImage);
+  await page.reload();
+  await expect(panel(page).getByRole('img')).toHaveJSProperty('naturalWidth', 1);
   await page.locator('#copies').getByRole('button', { name: 'Lưu PDF', exact: true }).click();
   await page.getByRole('button', { name: 'Xóa lịch sử đọc' }).click();
   await expect(page.locator('#copies time')).toHaveCount(0);
