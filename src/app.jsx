@@ -5,11 +5,14 @@ import { Library } from './library.jsx';
 import { Reader } from './reader.jsx';
 import './style.css';
 
+const documentId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+
 function currentRoute() {
   const { pathname, search } = location;
   const params = new URLSearchParams(search);
   if (pathname === '/' && params.has('pdf')) {
-    const target = '/read/' + encodeURIComponent(params.get('pdf'));
+    const id = params.get('pdf');
+    const target = documentId.test(id) ? '/read/' + id : '/read';
     history.replaceState(null, '', target);
     return target;
   }
@@ -51,12 +54,36 @@ function Welcome({ authenticate }) {
 
 function App() {
   const [path, setPath] = useState(currentRoute);
-  const [account, setAccount] = useState(undefined);
+  const [session, setSession] = useState(undefined);
   const [sessionError, setSessionError] = useState('');
   const [notice, setNotice] = useState('');
   const [signingOut, setSigningOut] = useState(false);
   const [sessionAttempt, retrySession] = useState(0);
   const main = useRef(null);
+
+  function authenticate(account) {
+    const controller = new AbortController();
+    setNotice('');
+    setSession({
+      account,
+      controller,
+      request(path, body, options = {}) {
+        const signal = options.signal
+          ? AbortSignal.any([options.signal, controller.signal])
+          : controller.signal;
+        signal.throwIfAborted();
+        return request(path, body, {
+          ...options,
+          signal,
+          onUnauthorized() {
+            controller.abort();
+            setSession(null);
+            setNotice('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+          },
+        });
+      },
+    });
+  }
 
   function navigate(destination, replace = false, message = '') {
     history[replace ? 'replaceState' : 'pushState'](null, '', destination);
@@ -83,10 +110,10 @@ function App() {
     async function load() {
       try {
         const session = await (await request('/api/session', undefined, { signal: controller.signal })).json();
-        if (!controller.signal.aborted) setAccount(session);
+        if (!controller.signal.aborted) authenticate(session);
       } catch (failure) {
         if (controller.signal.aborted) return;
-        if (failure.status === 401) setAccount(null);
+        if (failure.status === 401) setSession(null);
         else setSessionError(failure.message);
       }
     }
@@ -95,37 +122,34 @@ function App() {
   }, [sessionAttempt]);
 
   const readRoute = path === '/read' || path.startsWith('/read/');
-  const id = /^\/read\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i.exec(path)?.[1]?.toLowerCase();
+  const candidate = path.startsWith('/read/') ? path.slice('/read/'.length) : '';
+  const id = documentId.test(candidate) ? candidate.toLowerCase() : undefined;
   const unavailable = () => navigate('/library', true, 'Tài liệu này không khả dụng');
 
   useEffect(() => {
-    if (!account) return;
+    if (!session) return;
     if (readRoute && !id) unavailable();
     else if (!readRoute && path !== '/library') navigate('/library', true);
-  }, [account, id, path, readRoute]);
+  }, [session, id, path, readRoute]);
 
-  const screen = account === undefined ? 'loading' : !account ? 'welcome' : id ? 'reader' : 'library';
+  const screen = session === undefined ? 'loading' : !session ? 'welcome' : id ? 'reader' : 'library';
   useEffect(() => {
     main.current.querySelector('h1')?.focus();
-  }, [screen, id]);
-
-  function expire() {
-    setAccount(null);
-    setNotice('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
-  }
+  }, [screen, id, sessionError]);
 
   async function signOut() {
-    setAccount(undefined);
+    session?.controller.abort();
+    setSession(undefined);
     setSigningOut(true);
     setSessionError('');
     navigate('/', true);
     try {
       await request('/api/logout', '');
-      setAccount(null);
+      setSession(null);
       setSigningOut(false);
     } catch (failure) {
       if (failure.status === 401) {
-        setAccount(null);
+        setSession(null);
         setSigningOut(false);
       } else setSessionError(failure.message);
     }
@@ -145,12 +169,9 @@ function App() {
         retrySession((attempt) => attempt + 1);
       }}>Thử lại</button>
     </> : <p role="status">Đang tải…</p>)}
-    {screen === 'welcome' && <Welcome authenticate={(session) => {
-      setNotice('');
-      setAccount(session);
-    }} />}
-    {screen === 'library' && <Library account={account} navigate={navigate} expire={expire} signOut={signOut} />}
-    {screen === 'reader' && <Reader key={id} id={id} expire={expire} unavailable={unavailable}
+    {screen === 'welcome' && <Welcome authenticate={authenticate} />}
+    {screen === 'library' && <Library account={session.account} request={session.request} navigate={navigate} signOut={signOut} />}
+    {screen === 'reader' && <Reader key={id} id={id} request={session.request} unavailable={unavailable}
       showLibrary={() => navigate('/library')} signOut={signOut} />}
   </main>;
 }

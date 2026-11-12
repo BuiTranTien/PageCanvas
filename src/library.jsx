@@ -1,8 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { request } from './api.js';
 import { loadPdf } from './pdf.js';
 
-export function Library({ account, navigate, expire, signOut }) {
+export function Library({ account, request, navigate, signOut }) {
   const validation = useRef(null);
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -31,10 +30,7 @@ export function Library({ account, navigate, expire, signOut }) {
         const entries = await (await request('/api/pdfs', undefined, { signal: controller.signal })).json();
         if (active) setCopies(entries);
       } catch (failure) {
-        if (active) {
-          if (failure.status === 401) expire();
-          else setError(failure.message);
-        }
+        if (active && failure.name !== 'AbortError') setError(failure.message);
       } finally {
         if (active) setLoading(false);
       }
@@ -44,7 +40,7 @@ export function Library({ account, navigate, expire, signOut }) {
       active = false;
       controller.abort();
     };
-  }, [retry]);
+  }, [request, retry]);
 
   async function upload(event) {
     event.preventDefault();
@@ -78,10 +74,7 @@ export function Library({ account, navigate, expire, signOut }) {
       setResult(copy);
       setRetry((value) => value + 1);
     } catch (failure) {
-      if (form.isConnected) {
-        if (failure.status === 401) expire();
-        else setError(failure.message);
-      }
+      if (form.isConnected && failure.name !== 'AbortError') setError(failure.message);
     } finally {
       if (form.isConnected) setUploading(false);
     }
@@ -97,9 +90,12 @@ export function Library({ account, navigate, expire, signOut }) {
         setRetry((value) => value + 1);
       }
     } catch (failure) {
-      if (mounted.current) {
-        if (failure.status === 401) expire();
-        else setError(failure.message);
+      if (mounted.current && failure.name !== 'AbortError') {
+        setError(failure.status === 404 ? 'Tài liệu này không khả dụng' : failure.message);
+        if (failure.status === 404) {
+          setCopies((entries) => entries.filter((copy) => copy.id !== id));
+          setResult((copy) => copy?.id === id ? null : copy);
+        }
       }
     } finally {
       if (mounted.current) setBusy(false);

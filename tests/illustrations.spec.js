@@ -37,6 +37,11 @@ function fixture() {
   return Buffer.from(pdf);
 }
 
+function imagePathFor(page, number) {
+  const id = new URL(page.url()).pathname.split('/').at(-1);
+  return `/api/pdfs/${id}/pages/${number}/illustration/image`;
+}
+
 test.beforeAll(async ({ browser }) => {
   const tab = await browser.newPage();
   jpeg = await tab.evaluate(() => {
@@ -107,7 +112,7 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   await page.reload();
   await expect(panel(page).getByRole('img')).toBeVisible();
   expect(imageRequests).toBe(1);
-  const jpegPath = await panel(page).getByRole('img').getAttribute('src');
+  const jpegPath = imagePathFor(page, 4);
   expect((await page.request.get(jpegPath)).headers()['content-type']).toBe('image/jpeg');
   await expect(panel(page).getByRole('img')).toHaveJSProperty('naturalWidth', 1);
   await page.getByRole('button', { name: 'Trang sau' }).click();
@@ -140,9 +145,9 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   fail = false;
   complete();
   await expect(panel(page).getByRole('button', { name: 'Tạo lại' })).toBeVisible();
-  expect((await page.request.get(await panel(page).getByRole('img').getAttribute('src'))).headers()['content-type']).toBe('image/jpeg');
+  const imagePath = imagePathFor(page, 5);
+  expect((await page.request.get(imagePath)).headers()['content-type']).toBe('image/jpeg');
   const originalUrl = page.url();
-  const imagePath = await panel(page).getByRole('img').getAttribute('src');
   await page.getByRole('button', { name: 'Thư viện', exact: true }).click();
   await page.getByLabel('Chọn PDF').setInputFiles({ name: 'Same.pdf', mimeType: 'application/pdf', buffer: fixture() });
   await page.getByRole('button', { name: 'Tải lên' }).click();
@@ -173,7 +178,7 @@ test('eligible pages share a persistent illustration while skipped pages remain 
     await expect(page.locator('#position')).toHaveText(`${number + 1} / 5`);
   }
   await expect(panel(page).getByRole('img')).toHaveJSProperty('naturalWidth', 1);
-  expect(await (await page.request.get(await panel(page).getByRole('img').getAttribute('src'))).body()).toEqual(savedImage);
+  expect(await (await page.request.get(imagePath)).body()).toEqual(savedImage);
   expect(imageRequests).toBe(5);
 
   const stranger = await browser.newPage();
@@ -233,7 +238,7 @@ test('deletion removes illustrations and late generation cannot attach to a reup
   expect((await page.request.get(`/api/pdfs/${oldId}/pages/4/illustration/image`)).status()).toBe(404);
   freshJob();
   await expect(page.locator('#illustration img')).toHaveJSProperty('naturalWidth', 1);
-  const imagePath = await page.locator('#illustration img').getAttribute('src');
+  const imagePath = imagePathFor(page, 4);
   await page.getByRole('button', { name: 'Thư viện', exact: true }).click();
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();

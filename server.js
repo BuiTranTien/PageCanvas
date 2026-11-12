@@ -177,7 +177,7 @@ async function handle(request, response) {
     const page = Number(pageText);
     if (!Number.isSafeInteger(page)) return send(response, 400, { error: 'Trang không hợp lệ.' });
     const copy = db.prepare('SELECT id FROM pdfs WHERE id = ? AND owner = ?').get(pdfId, session.owner);
-    if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+    if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.', code: 'document_unavailable' });
     if (method === 'GET' && imagePath) {
       const image = illustrations.image(pdfId, page);
       if (!image) return send(response, 404, { error: 'Không tìm thấy minh họa.' });
@@ -189,7 +189,7 @@ async function handle(request, response) {
     if (method === 'POST') {
       const action = (await readBody(request, 16)).toString();
       const copyBytes = db.prepare('SELECT bytes FROM pdfs WHERE id = ? AND owner = ?').get(pdfId, session.owner);
-      if (!copyBytes) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+      if (!copyBytes) return send(response, 404, { error: 'Không tìm thấy PDF.', code: 'document_unavailable' });
       const { bytes } = copyBytes;
       result = action === 'retry' ? illustrations.retry(pdfId, page, bytes) : illustrations.open(pdfId, page, bytes);
     }

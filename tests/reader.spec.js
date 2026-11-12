@@ -443,3 +443,206 @@ test('an expired reader session restores the saved position after sign-in', asyn
   await expect(page.getByLabel('Email')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Trình đọc PDF' })).toHaveCount(0);
 });
+
+async function uploadFixture(page, name) {
+  await page.getByLabel('Chọn PDF').setInputFiles({ name, mimeType: 'application/pdf', buffer: twoPagePdf() });
+  await page.getByRole('button', { name: 'Tải lên' }).click();
+}
+
+test('an upload expiry after navigation hides the reader and rechecks access for another account', async ({ page, browser }) => {
+  const other = await browser.newPage();
+  try {
+    await authenticate(other, 'switch-target@example.com', 'Tạo tài khoản');
+    await authenticate(page, 'switch-source@example.com', 'Tạo tài khoản');
+    await uploadFixture(page, 'Private.pdf');
+    await expect(page.getByRole('link', { name: 'Private.pdf' })).toBeVisible();
+    const pending = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const activityStarted = Promise.withResolvers();
+    const releaseActivity = Promise.withResolvers();
+    await page.route('**/api/pdfs/*/activity', async (route) => {
+      activityStarted.resolve();
+      await releaseActivity.promise;
+      await route.fulfill({ json: {} });
+    }, { times: 1 });
+    let attempts = 0;
+    await page.route('**/api/pdfs?name=Interrupted.pdf', async (route) => {
+      attempts++;
+      pending.resolve();
+      await release.promise;
+      await route.fulfill({ status: 401, json: {} });
+    });
+    try {
+      await uploadFixture(page, 'Interrupted.pdf');
+      await pending.promise;
+      await page.getByRole('link', { name: 'Private.pdf' }).click();
+      await expect(page.locator('#position')).toHaveText('1 / 2');
+      await activityStarted.promise;
+      const canceled = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/activity'));
+      release.resolve();
+      await expect(page.getByRole('heading', { name: 'PageCanvas' })).toBeFocused();
+      await canceled;
+      await expect(page.getByText('First page', { exact: true })).toHaveCount(0);
+      await page.getByLabel('Email').fill('switch-target@example.com');
+      await page.getByLabel('Mật khẩu').fill('password-for-tests');
+      await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+      await expect(page).toHaveURL('/library');
+      await expect(page.getByRole('alert')).toHaveText('Tài liệu này không khả dụng');
+      await expect(page.getByRole('heading', { name: 'Thư viện riêng' })).toBeFocused();
+      expect(attempts).toBe(1);
+    } finally {
+      release.resolve();
+      releaseActivity.resolve();
+    }
+  } finally {
+    await other.close();
+  }
+});
+
+test('illustration polling detects expiry and stops while the reader is signed out', async ({ page }) => {
+  const email = 'poll-expiry@example.com';
+  await authenticate(page, email, 'Tạo tài khoản');
+  await uploadFixture(page, 'Polling.pdf');
+  const poll = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let polls = 0;
+  await page.route('**/api/pdfs/*/pages/*/illustration', async (route) => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ json: { status: 'generating', hasImage: false } });
+      return;
+    }
+    polls++;
+    poll.resolve();
+    await release.promise;
+    await route.fulfill({ status: 401, json: {} });
+  });
+  try {
+    await readUpload(page);
+    await expect(page.locator('#position')).toHaveText('1 / 2');
+    await poll.promise;
+    await page.context().clearCookies();
+    release.resolve();
+    await expect(page.getByRole('heading', { name: 'PageCanvas' })).toBeFocused();
+    await expect(page.getByRole('region', { name: 'Trình đọc PDF' })).toHaveCount(0);
+    await page.getByLabel('Email').fill(email);
+    await page.getByLabel('Mật khẩu').fill('password-for-tests');
+    await page.unroute('**/api/pdfs/*/pages/*/illustration');
+    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+    await expect(page.locator('#position')).toHaveText('1 / 2');
+    expect(polls).toBe(1);
+  } finally {
+    release.resolve();
+  }
+});
+
+test('a delayed PDF response after sign-out cannot reopen private content', async ({ page }) => {
+  const email = 'stale-signout@example.com';
+  await authenticate(page, email, 'Tạo tài khoản');
+  await uploadFixture(page, 'Stale.pdf');
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  const documentPath = /\/api\/pdfs\/[a-f0-9-]+$/;
+  await page.route(documentPath, async (route) => {
+    const response = await route.fetch();
+    started.resolve(response.ok());
+    await release.promise;
+    try {
+      await route.fulfill({ response });
+    } finally {
+      finished.resolve();
+    }
+  });
+  try {
+    await readUpload(page);
+    expect(await started.promise).toBe(true);
+    await page.getByRole('button', { name: 'Đăng xuất' }).click();
+    await expect(page.getByLabel('Email')).toBeVisible();
+    await page.getByLabel('Email').fill(email);
+    await page.getByLabel('Mật khẩu').fill('password-for-tests');
+    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Thư viện riêng' })).toBeFocused();
+    release.resolve();
+    await finished.promise;
+    await expect(page.getByRole('region', { name: 'Trình đọc PDF' })).toHaveCount(0);
+    await expect(page).toHaveURL('/library');
+  } finally {
+    release.resolve();
+  }
+});
+
+for (const [operation, label] of [['delete', 'Xóa PDF'], ['clear-history', 'Xóa lịch sử đọc']]) {
+  test(`reauthentication does not replay ${operation}`, async ({ page }) => {
+    const email = 'expired-' + operation + '@example.com';
+    await authenticate(page, email, 'Tạo tài khoản');
+    await uploadFixture(page, 'Keep.pdf');
+    await expect(page.getByRole('link', { name: 'Keep.pdf' })).toBeVisible();
+    let attempts = 0;
+    await page.route('**/api/pdfs/*/' + operation, async (route) => {
+      attempts++;
+      await route.fulfill({ status: 401, json: {} });
+    });
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: label, exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'PageCanvas' })).toBeFocused();
+    await expect(page.getByRole('link', { name: 'Keep.pdf' })).toHaveCount(0);
+    await page.getByLabel('Email').fill(email);
+    await page.getByLabel('Mật khẩu').fill('password-for-tests');
+    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'Keep.pdf' })).toBeVisible();
+    expect(attempts).toBe(1);
+  });
+}
+
+test('a lost upload response requires deliberate retry and reuses the stored copy', async ({ page }) => {
+  await authenticate(page, 'lost-upload@example.com', 'Tạo tài khoản');
+  let attempts = 0;
+  await page.route('**/api/pdfs?name=Lost.pdf', async (route) => {
+    if (++attempts === 1) {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.getByLabel('Chọn PDF').setInputFiles({ name: 'Lost.pdf', mimeType: 'application/pdf', buffer: twoPagePdf() });
+  const upload = page.getByRole('button', { name: 'Tải lên', exact: true });
+  await upload.click();
+  await expect(page.getByRole('alert')).toContainText('Vui lòng thử lại');
+  await page.getByRole('button', { name: 'Tải lại thư viện' }).press('Enter');
+  await expect(page.getByRole('link', { name: 'Lost.pdf' })).toBeVisible();
+  expect(attempts).toBe(1);
+  await upload.press('Enter');
+  await expect(page.getByRole('status', { name: 'Kết quả tải lên' })).toContainText('PDF này đã có trong thư viện.');
+  await expect(page.getByRole('link', { name: 'Lost.pdf' })).toHaveCount(1);
+  expect(attempts).toBe(2);
+});
+
+test('a malformed legacy destination recovers after authentication', async ({ page }) => {
+  await page.goto('/?pdf=..');
+  await expect(page.getByRole('heading', { name: 'PageCanvas' })).toBeFocused();
+  await page.getByLabel('Email').fill('malformed-destination@example.com');
+  await page.getByLabel('Mật khẩu').fill('password-for-tests');
+  await page.getByRole('button', { name: 'Tạo tài khoản' }).click();
+  await expect(page).toHaveURL('/library');
+  await expect(page.getByRole('alert')).toHaveText('Tài liệu này không khả dụng');
+});
+
+test('a reader server failure offers retry and a deleted destination recovers to the library', async ({ page }) => {
+  await authenticate(page, 'reader-retry@example.com', 'Tạo tài khoản');
+  await uploadFixture(page, 'Retry.pdf');
+  const read = page.getByRole('link', { name: 'Retry.pdf' });
+  await expect(read).toBeVisible();
+  const destination = await read.getAttribute('href');
+  const id = destination.split('/').at(-1);
+  await page.route('**/api/pdfs/' + id, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await read.click();
+  await expect(page.getByRole('alert')).toContainText('Vui lòng thử lại');
+  await expect(page.getByLabel('Email')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Thử lại', exact: true }).press('Enter');
+  await expect(page.locator('#position')).toHaveText('1 / 2');
+  expect((await page.request.post('/api/pdfs/' + id + '/delete', { headers: { 'X-PageCanvas': '1' } })).ok()).toBe(true);
+  await page.reload();
+  await expect(page).toHaveURL('/library');
+  await expect(page.getByRole('alert')).toHaveText('Tài liệu này không khả dụng');
+  await expect(read).toHaveCount(0);
+});

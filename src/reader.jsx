@@ -1,8 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { request } from './api.js';
 import { loadPdf, TextLayer } from './pdf.js';
 
-function Illustration({ path, number, expire, unavailable }) {
+function Illustration({ path, number, request, unavailable }) {
   const [state, setState] = useState({ status: 'assessing' });
   const [action, setAction] = useState({ body: '' });
   useLayoutEffect(() => {
@@ -17,9 +16,8 @@ function Illustration({ path, number, expire, unavailable }) {
           timer = setTimeout(() => void load(), 1000);
         }
       } catch (failure) {
-        if (controller.signal.aborted) return;
-        if (failure.status === 401) expire();
-        else if (failure.status === 404) unavailable();
+        if (controller.signal.aborted || failure.name === 'AbortError') return;
+        if (failure.code === 'document_unavailable') unavailable();
         else setState((previous) => ({ ...previous, status: 'error' }));
       }
     }
@@ -30,7 +28,36 @@ function Illustration({ path, number, expire, unavailable }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [path, action]);
+  }, [path, action, request]);
+
+  const [image, setImage] = useState('');
+  const [imageError, setImageError] = useState(false);
+  const imageUrl = useRef('');
+  useLayoutEffect(() => () => {
+    URL.revokeObjectURL(imageUrl.current);
+  }, []);
+  const imageVersion = state.hasImage ? state.imageVersion : undefined;
+  useLayoutEffect(() => {
+    if (imageVersion === undefined) return;
+    const controller = new AbortController();
+    async function loadImage() {
+      try {
+        const response = await request(path + '/image', undefined, { signal: controller.signal });
+        const blob = await response.blob();
+        if (controller.signal.aborted) return;
+        URL.revokeObjectURL(imageUrl.current);
+        imageUrl.current = URL.createObjectURL(blob);
+        setImage(imageUrl.current);
+        setImageError(false);
+      } catch (failure) {
+        if (controller.signal.aborted || failure.name === 'AbortError') return;
+        if (failure.code === 'document_unavailable') unavailable();
+        else setImageError(true);
+      }
+    }
+    void loadImage();
+    return () => controller.abort();
+  }, [imageVersion, path, request]);
 
   const messages = {
     assessing: 'Đang kiểm tra nội dung trang…',
@@ -42,16 +69,17 @@ function Illustration({ path, number, expire, unavailable }) {
   const actions = { failed: 'Thử lại', ready: 'Tạo lại', error: 'Tải lại trạng thái' };
 
   return <aside id="illustration" role="region" aria-label="Minh họa" aria-live="polite">
-    {state.hasImage && <img src={path + '/image?v=' + state.imageVersion} alt={'Minh họa cho trang ' + number} />}
-    {messages[state.status] && <p>{messages[state.status]}</p>}
-    {actions[state.status] && <button onClick={() => {
-      setAction({ body: state.status === 'error' ? undefined : 'retry' });
+    {state.hasImage && image && <img src={image} alt={'Minh họa cho trang ' + number} />}
+    {(imageError || messages[state.status]) && <p>{imageError ? messages.error : messages[state.status]}</p>}
+    {(imageError || actions[state.status]) && <button onClick={() => {
+      setAction({ body: imageError || state.status === 'error' ? undefined : 'retry' });
+      setImageError(false);
       setState({ ...state, status: 'assessing' });
-    }}>{actions[state.status]}</button>}
+    }}>{imageError ? actions.error : actions[state.status]}</button>}
   </aside>;
 }
 
-export function Reader({ id, expire, unavailable, showLibrary, signOut }) {
+export function Reader({ id, request, unavailable, showLibrary, signOut }) {
   const path = '/api/pdfs/' + id;
   const paper = useRef(null);
   const [openedPdf, setOpenedPdf] = useState(null);
@@ -79,9 +107,8 @@ export function Reader({ id, expire, unavailable, showLibrary, signOut }) {
         setOpenedPdf({ pdf, historyVersion: Number(response.headers.get('X-History-Version')) });
         setTarget({ number, opened: true });
       } catch (failure) {
-        if (controller.signal.aborted) return;
-        if (failure.status === 401) expire();
-        else if (failure.status === 404) unavailable();
+        if (controller.signal.aborted || failure.name === 'AbortError') return;
+        if (failure.status === 404) unavailable();
         else setError(failure.status ? failure.message : 'Không thể đọc tệp PDF. Vui lòng thử lại.');
       }
     }
@@ -90,7 +117,7 @@ export function Reader({ id, expire, unavailable, showLibrary, signOut }) {
       controller.abort();
       if (task) void task.destroy().catch(() => {});
     };
-  }, [path, attempt]);
+  }, [path, attempt, request]);
 
   useLayoutEffect(() => {
     if (!openedPdf || !target) return;
@@ -143,9 +170,8 @@ export function Reader({ id, expire, unavailable, showLibrary, signOut }) {
           historyVersion: openedPdf.historyVersion,
         }), { keepalive: true });
       } catch (failure) {
-        if (!active) return;
-        if (failure.status === 401) expire();
-        else if (failure.status === 404) unavailable();
+        if (!active || failure.name === 'AbortError') return;
+        if (failure.status === 404) unavailable();
         else setActivityError(true);
       }
     }
@@ -153,7 +179,7 @@ export function Reader({ id, expire, unavailable, showLibrary, signOut }) {
       if (active) void sync();
     });
     return () => { active = false; };
-  }, [shown, target, path, openedPdf, activityAttempt]);
+  }, [shown, target, path, openedPdf, activityAttempt, request]);
 
   function move(number) {
     setActivityError(false);
@@ -190,7 +216,7 @@ export function Reader({ id, expire, unavailable, showLibrary, signOut }) {
     <div className="reading-layout">
       <div ref={paper} id="paper" />
       {shown && shown === target && <Illustration key={shown.number} path={path + '/pages/' + shown.number + '/illustration'}
-        number={shown.number} expire={expire} unavailable={unavailable} />}
+        number={shown.number} request={request} unavailable={unavailable} />}
     </div>
   </section>;
 }
