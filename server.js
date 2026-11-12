@@ -38,14 +38,10 @@ if (!db.prepare('PRAGMA table_info(pdfs)').all().some((column) => column.name ==
 }
 const illustrations = createIllustrations(db);
 
-const assets = new Map([
-  ['/', ['public/index.html', 'text/html; charset=utf-8']],
-  ['/reader.js', ['public/reader.js', 'text/javascript']],
-  ['/style.css', ['public/style.css', 'text/css']],
-  ['/pdf_viewer.css', ['node_modules/pdfjs-dist/web/pdf_viewer.css', 'text/css']],
-  ['/pdf.mjs', ['node_modules/pdfjs-dist/build/pdf.mjs', 'text/javascript']],
-  ['/pdf.worker.mjs', ['node_modules/pdfjs-dist/build/pdf.worker.mjs', 'text/javascript']],
-]);
+const assetTypes = {
+  css: 'text/css', js: 'text/javascript', mjs: 'text/javascript',
+  wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png',
+};
 const maxPdfBytes = 25 * 1024 * 1024;
 const sessionSeconds = 7 * 24 * 60 * 60;
 const digest = (value) => createHash('sha256').update(value).digest('hex');
@@ -115,21 +111,17 @@ async function handle(request, response) {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'");
-  const pdfResource = pathname.match(/^\/pdf-resources\/(?:cmaps|standard_fonts|wasm|iccs)\/[\w.-]+\.(bcmap|pfb|ttf|wasm|js|icc)$/);
-  if (method === 'GET' && pdfResource) {
-    const path = pathname.replace('/pdf-resources/', 'node_modules/pdfjs-dist/');
-    const content = await readFile(new URL(path, import.meta.url)).catch((error) => {
+  if (method === 'GET' && !pathname.startsWith('/api/') && pathname !== '/api') {
+    const shell = pathname === '/' || pathname === '/library' || (pathname === '/read' || pathname.startsWith('/read/'));
+    const asset = /^\/assets\/[\w.-]+\.([\w]+)$/.exec(pathname);
+    const resource = /^\/pdf-resources\/(?:cmaps|standard_fonts|wasm|iccs)\/[\w.-]+\.(bcmap|pfb|ttf|wasm|js|icc)$/.exec(pathname);
+    if (!shell && !asset && !resource) return send(response, 404, { error: 'Không tìm thấy.' });
+    const content = await readFile(new URL('dist' + (shell ? '/index.html' : pathname), import.meta.url)).catch((error) => {
       if (error.code === 'ENOENT') return undefined;
       throw error;
     });
     if (!content) return send(response, 404, { error: 'Không tìm thấy.' });
-    const resourceTypes = { js: 'text/javascript', wasm: 'application/wasm' };
-    response.writeHead(200, { 'Content-Type': resourceTypes[pdfResource[1]] || 'application/octet-stream' });
-    return response.end(content);
-  }
-  if (method === 'GET' && assets.has(pathname)) {
-    const [file, type] = assets.get(pathname);
-    const content = await readFile(new URL(file, import.meta.url));
+    const type = shell ? 'text/html; charset=utf-8' : assetTypes[(asset || resource)[1]] || 'application/octet-stream';
     response.writeHead(200, { 'Content-Type': type });
     return response.end(content);
   }
@@ -173,10 +165,10 @@ async function handle(request, response) {
     }
 
     const hash = digest(bytes);
-    db.prepare('INSERT INTO pdfs (id, owner, name, digest, bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT(owner, digest) DO NOTHING')
+    const inserted = db.prepare('INSERT INTO pdfs (id, owner, name, digest, bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT(owner, digest) DO NOTHING')
       .run(randomUUID(), session.owner, name, hash, bytes);
     const copy = db.prepare('SELECT id FROM pdfs WHERE owner = ? AND digest = ?').get(session.owner, hash);
-    return send(response, 200, copy);
+    return send(response, 200, { ...copy, duplicate: !inserted.changes });
   }
 
   const illustrationPage = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/pages\/([1-9]\d*)\/illustration(\/image)?$/);

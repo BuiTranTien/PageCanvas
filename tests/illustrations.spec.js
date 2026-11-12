@@ -84,11 +84,12 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   await page.getByRole('button', { name: 'Tạo tài khoản' }).click();
   await page.getByLabel('Chọn PDF').setInputFiles({ name: 'Scenes.pdf', mimeType: 'application/pdf', buffer: fixture() });
   await page.getByRole('button', { name: 'Tải lên' }).click();
+  await page.getByRole('link', { name: 'Đọc', exact: true }).click();
   const panel = (tab) => tab.getByRole('region', { name: 'Minh họa' });
   for (let number = 1; number <= 3; number++) {
     await expect(page.locator('#position')).toHaveText(`${number} / 5`);
     await expect(panel(page)).toContainText('Trang này không có đủ văn bản để tạo minh họa');
-    await expect(panel(page).getByRole('button', { name: 'Retry' })).toHaveCount(0);
+    await expect(panel(page).getByRole('button', { name: 'Thử lại' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Trang sau' }).click();
   }
   await expect(panel(page)).toContainText('Đang tạo minh họa');
@@ -114,11 +115,11 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   await expect.poll(() => imageRequests).toBe(2);
   fail = true;
   complete();
-  await expect(panel(page).getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'Thử lại', exact: true })).toBeVisible();
   await page.reload();
-  await expect(panel(page).getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'Thử lại', exact: true })).toBeVisible();
   expect(imageRequests).toBe(2);
-  await panel(page).getByRole('button', { name: 'Retry', exact: true }).click();
+  await panel(page).getByRole('button', { name: 'Thử lại', exact: true }).click();
   await expect(panel(page)).toContainText('Đang tạo minh họa');
   fail = false;
   complete();
@@ -129,12 +130,12 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   await expect(panel(page).getByRole('img')).toBeVisible();
   fail = true;
   complete();
-  await expect(panel(page).getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'Thử lại', exact: true })).toBeVisible();
   await page.reload();
   await expect(panel(page).getByRole('img')).toBeVisible();
-  await expect(panel(page).getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'Thử lại', exact: true })).toBeVisible();
   expect(imageRequests).toBe(4);
-  await panel(page).getByRole('button', { name: 'Retry', exact: true }).click();
+  await panel(page).getByRole('button', { name: 'Thử lại', exact: true }).click();
   await expect(panel(page)).toContainText('Đang tạo minh họa');
   fail = false;
   complete();
@@ -142,21 +143,26 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   expect((await page.request.get(await panel(page).getByRole('img').getAttribute('src'))).headers()['content-type']).toBe('image/jpeg');
   const originalUrl = page.url();
   const imagePath = await panel(page).getByRole('img').getAttribute('src');
+  await page.getByRole('button', { name: 'Thư viện', exact: true }).click();
   await page.getByLabel('Chọn PDF').setInputFiles({ name: 'Same.pdf', mimeType: 'application/pdf', buffer: fixture() });
   await page.getByRole('button', { name: 'Tải lên' }).click();
+  await page.getByRole('link', { name: 'Đọc', exact: true }).click();
   await expect(page).toHaveURL(originalUrl);
   await expect(panel(page).getByRole('img')).toBeVisible();
   expect(imageRequests).toBe(5);
 
   const savedImage = await (await page.request.get(imagePath)).body();
+  await page.getByRole('button', { name: 'Thư viện', exact: true }).click();
   await page.locator('#copies').getByRole('button', { name: 'Lưu PDF', exact: true }).click();
   await page.locator('#copies').getByRole('button', { name: 'Bỏ lưu PDF', exact: true }).click();
   await expect(page.locator('#saved-copies li')).toHaveCount(0);
   await expect(page.locator('#copies time')).toBeVisible();
   expect(await (await page.request.get(imagePath)).body()).toEqual(savedImage);
-  await page.reload();
+  await page.goto(originalUrl);
   await expect(panel(page).getByRole('img')).toHaveJSProperty('naturalWidth', 1);
+  await page.getByRole('button', { name: 'Thư viện', exact: true }).click();
   await page.locator('#copies').getByRole('button', { name: 'Lưu PDF', exact: true }).click();
+  page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Xóa lịch sử đọc' }).click();
   await expect(page.locator('#copies time')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'PDF đã lưu' }).getByRole('link')).toBeVisible();
@@ -198,6 +204,7 @@ test('deletion removes illustrations and late generation cannot attach to a reup
   const upload = async () => {
     await page.getByLabel('Chọn PDF').setInputFiles(file);
     await page.getByRole('button', { name: 'Tải lên' }).click();
+    await page.getByRole('link', { name: 'Đọc', exact: true }).click();
     await expect(page.locator('#position')).toHaveText('1 / 5');
   };
   const moveToFour = async () => {
@@ -211,7 +218,8 @@ test('deletion removes illustrations and late generation cannot attach to a reup
   await expect.poll(() => imageRequests).toBe(startingRequests + 1);
   const oldJob = complete;
   const oldUrl = page.url();
-  const oldId = new URL(oldUrl).searchParams.get('pdf');
+  const oldId = new URL(oldUrl).pathname.split('/').at(-1);
+  await page.getByRole('button', { name: 'Thư viện', exact: true }).click();
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();
   await expect(page.locator('#copies li')).toHaveCount(0);
@@ -226,6 +234,7 @@ test('deletion removes illustrations and late generation cannot attach to a reup
   freshJob();
   await expect(page.locator('#illustration img')).toHaveJSProperty('naturalWidth', 1);
   const imagePath = await page.locator('#illustration img').getAttribute('src');
+  await page.getByRole('button', { name: 'Thư viện', exact: true }).click();
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();
   await expect(page.locator('#copies li')).toHaveCount(0);

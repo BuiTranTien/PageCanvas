@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; background: #f2f5fa; color: #17243a; }
+main { max-width: 1280px; margin: auto; padding: 1rem; }
+main.reader-shell { max-width: none; }
+section { background: white; border-radius: .75rem; padding: 1rem; margin-bottom: 1rem; }
+h1 { font-size: 1.75rem; font-weight: 700; margin-bottom: .5rem; }
+h2 { font-size: 1.125rem; font-weight: 650; margin-top: 1rem; }
+button, input, a { font: inherit; }
+button, input { min-height: 44px; border: 1px solid #64748b; border-radius: .4rem; padding: .375rem .65rem; }
+button { background: #edf2fa; cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+a { display: inline-flex; align-items: center; min-height: 44px; color: #164e9a; text-decoration: underline; overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid #164e9a; outline-offset: 3px; }
+label { display: block; margin: .75rem 0; }
+label input { display: block; width: 100%; margin-top: .25rem; }
+#upload { margin-top: 1rem; }
+#auth { margin-top: 1rem; }
+nav { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .75rem; margin: 1rem 0; }
+nav[hidden] { display: none; }
+#paper { overflow: auto; background: #e6ecf5; }
+.pdf-page { position: relative; width: max-content; margin: .75rem auto; background: white; }
+canvas { display: block; }
+[role="alert"] { color: #a01919; }
+.reading-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+#illustration img { width: 100%; height: auto; }
+@media (min-width: 900px) {
+  main { padding: 1.5rem; }
+  .reading-layout { grid-template-columns: minmax(0, 1fr) minmax(0, min(320px, 35%)); }
+}

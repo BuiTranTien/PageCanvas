@@ -11,9 +11,11 @@ npm ci
 npm start
 ```
 
-Open [PageCanvas](http://127.0.0.1:3000), create an account, and upload a PDF up to 25 MB. The library stores a copy under your account. Select its title to reopen it, and use the page buttons to navigate. Uploading the same bytes again opens the existing copy. Use the save button next to a PDF to add it to your saved list across devices. Removing a save leaves the copy and its reading history in your library. The library shows when you last opened each PDF. Open it in another browser signed in to the same account to resume at the last recorded page. Devices should use automatic clock synchronization so the server can order overlapping page changes by when they happened.
+Open [PageCanvas](http://127.0.0.1:3000), create an account, and upload a PDF up to 25 MB. The library stores a copy under your account. After upload, select **Đọc** to open the PDF. You can also open a PDF by selecting its title. Uploading identical bytes offers the existing copy with its reading position, saves, and illustrations intact. Use the save button next to a PDF to add it to your saved list across devices. Removing a save leaves the copy and its reading history in your library. The library shows when you last opened each PDF. Open it in another browser signed in to the same account to resume at the last recorded page. Devices should use automatic clock synchronization so the server can order overlapping page changes by when they happened.
 
 The server binds to loopback by default and stores accounts, sessions, and PDFs in `pagecanvas.sqlite`. Set `PAGECANVAS_DB` to use another database path. For a deployment behind HTTPS, set `PAGECANVAS_SECURE_COOKIE=1`.
+
+For frontend development, keep the backend running with `npm start` and launch `npm run dev` in a second terminal. Open the Vite URL printed in the terminal. Vite proxies API requests to port 3000 by default. Set the same `PORT` in both terminals if using a different backend port.
 
 ## Verify
 
@@ -53,7 +55,7 @@ Văn bản được trích từ bản PDF đã lưu trên máy chủ và gửi t
 
 Mỗi bản sao PDF và số trang có tối đa một công việc tạo minh họa. Các tab dùng chung công việc. Công việc tiếp tục khi bạn chuyển trang, và ảnh được lưu trong SQLite để dùng lại khi mở trang hoặc tải lại cùng tệp. Ảnh JPEG mới và PNG đã lưu đều được phục vụ với đúng loại nội dung, kèm kiểm tra quyền sở hữu tài khoản.
 
-Chạy một tiến trình máy chủ cho mỗi cơ sở dữ liệu SQLite. Công việc bị gián đoạn được đánh dấu thất bại sau khi khởi động lại. Trang đã thất bại từ lần cấu hình trước vẫn giữ trạng thái đó. Chọn Retry để thử lại trang thất bại. Chọn Tạo lại để thay ảnh đã lưu; ảnh cũ vẫn hiển thị trong khi tạo và khi thất bại, cho đến khi ảnh mới thành công.
+Chạy một tiến trình máy chủ cho mỗi cơ sở dữ liệu SQLite. Công việc bị gián đoạn được đánh dấu thất bại sau khi khởi động lại. Trang đã thất bại từ lần cấu hình trước vẫn giữ trạng thái đó. Chọn Thử lại để thử lại trang thất bại. Chọn Tạo lại để thay ảnh đã lưu; ảnh cũ vẫn hiển thị trong khi tạo và khi thất bại, cho đến khi ảnh mới thành công.
 
 ### Kiểm thử
 

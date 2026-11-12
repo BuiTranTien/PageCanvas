@@ -1,0 +1,166 @@
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { request } from './api.js';
+import { loadPdf } from './pdf.js';
+
+export function Library({ account, navigate, expire, signOut }) {
+  const validation = useRef(null);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const task = validation.current;
+      validation.current = null;
+      if (task) void task.destroy().catch(() => {});
+    };
+  }, []);
+
+  const [copies, setCopies] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+
+  useLayoutEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    async function refresh() {
+      try {
+        const entries = await (await request('/api/pdfs', undefined, { signal: controller.signal })).json();
+        if (active) setCopies(entries);
+      } catch (failure) {
+        if (active) {
+          if (failure.status === 401) expire();
+          else setError(failure.message);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void refresh();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [retry]);
+
+  async function upload(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const file = form.elements.pdf.files[0];
+    setError('');
+    setResult(null);
+    setUploading(true);
+    try {
+      if (file.size > account.maxPdfBytes) {
+        throw new Error(`PDF phải có dung lượng tối đa ${account.maxPdfBytes / 1024 / 1024} MB.`);
+      }
+      const data = await file.arrayBuffer();
+      if (!form.isConnected) return;
+      const task = loadPdf(data);
+      validation.current = task;
+      try {
+        await task.promise;
+      } catch {
+        throw new Error('Không thể đọc tệp PDF. Hãy chọn tệp hợp lệ không có mật khẩu.');
+      } finally {
+        if (validation.current === task) {
+          validation.current = null;
+          await task.destroy();
+        }
+      }
+      if (!form.isConnected) return;
+      const copy = await (await request('/api/pdfs?name=' + encodeURIComponent(file.name), file)).json();
+      if (!form.isConnected) return;
+      form.reset();
+      setResult(copy);
+      setRetry((value) => value + 1);
+    } catch (failure) {
+      if (form.isConnected) {
+        if (failure.status === 401) expire();
+        else setError(failure.message);
+      }
+    } finally {
+      if (form.isConnected) setUploading(false);
+    }
+  }
+
+  async function change(id, operation, body = '') {
+    setBusy(true);
+    setError('');
+    try {
+      await request('/api/pdfs/' + id + '/' + operation, body);
+      if (mounted.current) {
+        if (operation === 'delete') setResult((copy) => copy?.id === id ? null : copy);
+        setRetry((value) => value + 1);
+      }
+    } catch (failure) {
+      if (mounted.current) {
+        if (failure.status === 401) expire();
+        else setError(failure.message);
+      }
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  function readLink(id, label) {
+    const destination = '/read/' + id;
+    return <a href={destination} onClick={(event) => {
+      if (event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      navigate(destination);
+    }}>{label}</a>;
+  }
+
+  const saved = copies.filter((copy) => copy.saved);
+  return <section id="library">
+    <h1 tabIndex={-1}>Thư viện riêng</h1>
+    <p id="account">{account.email}</p>
+    <button onClick={signOut}>Đăng xuất</button>
+    <form id="upload" onSubmit={upload}>
+      <label>Chọn PDF <input name="pdf" type="file" accept=".pdf,application/pdf" required /></label>
+      <button disabled={uploading}>Tải lên</button>
+    </form>
+    {result && <div role="status" aria-label="Kết quả tải lên">
+      <span>{result.duplicate ? 'PDF này đã có trong thư viện.' : 'Đã tải PDF lên.'}</span>{' '}
+      {readLink(result.id, 'Đọc')}
+    </div>}
+    {error && <>
+      <p role="alert">{error}</p>
+      <button onClick={() => {
+        setError('');
+        setRetry((value) => value + 1);
+      }}>Tải lại thư viện</button>
+    </>}
+    {loading && <p role="status">Đang tải thư viện…</p>}
+    <section aria-labelledby="saved-title">
+      <h2 id="saved-title">PDF đã lưu</h2>
+      {!loading && !saved.length && <p>Chưa có PDF đã lưu.</p>}
+      <ul id="saved-copies">{saved.map(({ id, name }) => <li key={id}>{readLink(id, name)}</li>)}</ul>
+    </section>
+    <h2>Tất cả PDF</h2>
+    {!loading && !error && !copies.length && <p>Chưa có PDF trong thư viện.</p>}
+    <ul id="copies">{copies.map(({ id, name, saved, lastOpened }) => <li key={id} className="flex flex-wrap items-center gap-2">
+      {readLink(id, name)}
+      <button disabled={busy} onClick={() => change(id, 'save', String(!saved))}>
+        {saved ? 'Bỏ lưu PDF' : 'Lưu PDF'}
+      </button>
+      <button disabled={busy} onClick={() => {
+        if (confirm(`Xóa lịch sử đọc của “${name}”? PDF, trạng thái lưu và ảnh minh họa sẽ được giữ lại.`)) {
+          void change(id, 'clear-history');
+        }
+      }}>Xóa lịch sử đọc</button>
+      <button disabled={busy} onClick={() => {
+        if (confirm(`Xóa “${name}”, trạng thái lưu, lịch sử đọc và tất cả ảnh minh họa của PDF này?`)) {
+          void change(id, 'delete');
+        }
+      }}>Xóa PDF</button>
+      {lastOpened != null && <time dateTime={new Date(lastOpened).toISOString()}>
+        Mở lần cuối: {new Date(lastOpened).toLocaleString('vi-VN')}
+      </time>}
+    </li>)}</ul>
+  </section>;
+}
