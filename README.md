@@ -13,6 +13,10 @@ npm start
 
 Open [PageCanvas](http://127.0.0.1:3000), create an account, and upload a PDF up to 25 MB. The library stores a copy under your account. After upload, select **Đọc** to open the PDF. You can also open a PDF by selecting its title. Uploading identical bytes offers the existing copy with its reading position, saves, and illustrations intact. Use the save button next to a PDF to add it to your saved list across devices. Removing a save leaves the copy and its reading history in your library. The library shows when you last opened each PDF. Open it in another browser signed in to the same account to resume at the last recorded page. Devices should use automatic clock synchronization so the server can order overlapping page changes by when they happened.
 
+When PageCanvas detects an expired session, it hides private content and cancels pending browser requests. After you sign in again, it checks access to the requested PDF and resumes from the latest position stored on the server. An unavailable PDF returns you to the library with a neutral message. Network and server failures offer retry.
+
+Uploads, deletions, and history clearing require a new action after sign-in. If an upload response is lost, refresh the library to check whether the copy was stored. Uploading the same file again reuses that copy if the server already accepted it.
+
 The server binds to loopback by default and stores accounts, sessions, and PDFs in `pagecanvas.sqlite`. Set `PAGECANVAS_DB` to use another database path. For a deployment behind HTTPS, set `PAGECANVAS_SECURE_COOKIE=1`.
 
 For frontend development, keep the backend running with `npm start` and launch `npm run dev` in a second terminal. Open the Vite URL printed in the terminal. Vite proxies API requests to port 3000 by default. Set the same `PORT` in both terminals if using a different backend port.
