@@ -52,10 +52,11 @@ test('cards fit every width from 320 to 1440 px with accessible, tappable contro
   const names = [longName, 'One.pdf', 'Two.pdf', 'Three.pdf', 'Four.pdf'];
   for (const name of names) await uploadWithApi(page, name, pdfWithPages(2, name.slice(0, 20)));
   await waitForMetadata(page, names.length);
-  await open(page, (await summaries(page))[0].id);
+  await open(page, (await summaries(page)).find((copy) => copy.name === longName).id);
   await page.reload();
   await expect(page.locator('#copies li')).toHaveCount(names.length);
   await expect(page.locator('#copies li img')).toHaveCount(names.length);
+  await expect(page.locator('#continue-reading li')).toHaveCount(1);
 
   for (const { width, gutter, columns, wide } of viewports) {
     await page.setViewportSize({ width, height: 900 });
@@ -74,6 +75,11 @@ test('cards fit every width from 320 to 1440 px with accessible, tappable contro
       expect(box.right, label + ' card inside viewport').toBeLessThanOrEqual(width);
       expect(box.linkRight, label + ' long names wrap inside their card').toBeLessThanOrEqual(box.right);
     }
+    // The Continue reading entry wraps its long name too.
+    expect(await page.locator('#continue-reading li').evaluate((item) => {
+      const { right, left } = item.querySelector('a').getBoundingClientRect();
+      return left >= 0 && right <= item.getBoundingClientRect().right + 0.5 && right <= innerWidth;
+    }), label + ' Continue reading wraps long names').toBe(true);
     const columnCount = new Set(boxes.map((box) => Math.round(box.left))).size;
     if (columns) expect(columnCount, label + ' columns').toBe(columns);
     if (wide) expect(columnCount, label + ' columns').toBeGreaterThanOrEqual(3);

@@ -10,11 +10,13 @@ const metadataStatus = {
 // Unknown values are left out rather than shown as zero.
 function pageSummary(position, pages) {
   if (position != null) {
-    return <span>{pages != null ? `Trang ${position}/${pages} (${Math.round(position / pages * 100)}%)` : `Trang ${position}`}</span>;
+    return <span>{pages > 0 ? `Trang ${position}/${pages} (${Math.min(100, Math.round(position / pages * 100))}%)` : `Trang ${position}`}</span>;
   }
   return pages != null ? <span>{pages} trang</span> : null;
 }
 
+// Filename search ignores case and Vietnamese diacritics, so "bao cao" finds "Báo cáo".
+const fold = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').toLocaleLowerCase('vi');
 const byName = (a, b) => a.name.localeCompare(b.name, 'vi') || a.id.localeCompare(b.id);
 // Most recently opened first; documents never opened follow, ordered by name.
 const byRecentlyOpened = (a, b) => (b.lastOpened ?? -1) - (a.lastOpened ?? -1) || byName(a, b);
@@ -142,14 +144,14 @@ export function Library({ account, request, navigate, signOut }) {
   }
 
   const saved = copies.filter((copy) => copy.saved);
-  const needle = query.trim().toLocaleLowerCase('vi');
+  const needle = fold(query.trim());
   const filtering = needle !== '' || savedOnly;
   const shown = copies
-    .filter((copy) => (!savedOnly || copy.saved) && copy.name.toLocaleLowerCase('vi').includes(needle))
+    .filter((copy) => (!savedOnly || copy.saved) && fold(copy.name).includes(needle))
     .sort(sortBy === 'name' ? byName : byRecentlyOpened);
   // Opening history plus a position qualifies, whether or not the document is saved; upload alone does not.
   const continuing = copies.filter((copy) => copy.lastOpened != null && copy.position != null)
-    .sort((a, b) => b.lastOpened - a.lastOpened);
+    .sort((a, b) => b.lastOpened - a.lastOpened || byName(a, b));
   return <section id="library">
     <h1 tabIndex={-1}>Thư viện riêng</h1>
     <p id="account">{account.email}</p>
@@ -172,7 +174,7 @@ export function Library({ account, request, navigate, signOut }) {
     {loading && <p role="status">Đang tải thư viện…</p>}
     <section aria-labelledby="continue-title">
       <h2 id="continue-title">Tiếp tục đọc</h2>
-      {!loading && !continuing.length && <p>Chưa có PDF nào để đọc tiếp.</p>}
+      {!loading && !error && !continuing.length && <p>Chưa có PDF nào để đọc tiếp.</p>}
       <ul id="continue-reading">{continuing.map(({ id, name, position, pages }) => <li key={id} className="flex flex-wrap items-center gap-2">
         {readLink(id, name)}
         {pageSummary(position, pages)}
@@ -194,13 +196,13 @@ export function Library({ account, request, navigate, signOut }) {
     </div>}
     {!loading && !error && !copies.length && <p>Chưa có PDF trong thư viện. Hãy chọn tệp PDF ở phía trên để tải lên.</p>}
     {!!copies.length && !shown.length && <>
-      <p>Không có PDF nào khớp với bộ lọc hiện tại.</p>
+      <p role="status">Không có PDF nào khớp với bộ lọc hiện tại.</p>
       <button onClick={() => {
         setQuery('');
         setSavedOnly(false);
       }}>Xóa bộ lọc</button>
     </>}
-    {!!copies.length && <p aria-live="polite">{filtering ? `Hiển thị ${shown.length}/${copies.length} PDF` : `${copies.length} PDF`}</p>}
+    {!!copies.length && <p>{filtering ? `Hiển thị ${shown.length}/${copies.length} PDF` : `${copies.length} PDF`}</p>}
     <ul id="copies" className="m-0 grid list-none gap-4 p-0 min-[900px]:gap-6 grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))]">
       {shown.map(({ id, name, saved, lastOpened, position, pages, thumbnail, metadata }) => <li key={id}
         className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-300 bg-white p-3">
