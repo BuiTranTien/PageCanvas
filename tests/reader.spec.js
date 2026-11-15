@@ -67,14 +67,14 @@ test('a reader can reopen and navigate a private PDF', async ({ page, browser })
   await page.getByRole('button', { name: 'Đăng xuất' }).click();
   await expect(page.getByLabel('Email')).toBeVisible();
   await authenticate(page, 'owner@example.com', 'Đăng nhập');
-  await page.getByRole('link', { name: 'Private.pdf' }).click();
+  await page.locator('#copies').getByRole('link', { name: 'Private.pdf' }).click();
   await expect(page.getByText('First page', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(link);
 
   const other = await browser.newPage();
   try {
     await authenticate(other, 'other@example.com', 'Tạo tài khoản');
-    await expect(other.getByRole('link', { name: 'Private.pdf' })).toHaveCount(0);
+    await expect(other.locator('#copies').getByRole('link', { name: 'Private.pdf' })).toHaveCount(0);
     await other.goto(link);
     await expect(other.getByRole('alert')).toHaveText('Tài liệu này không khả dụng');
     const id = new URL(link).pathname.split('/').at(-1);
@@ -113,7 +113,7 @@ test('reading activity resumes across sessions and can move backward', async ({ 
   try {
     await authenticate(device, email, 'Đăng nhập');
     await expect(device.locator('#copies time')).toHaveAttribute('datetime', /T/);
-    await device.getByRole('link', { name: 'Resume.pdf' }).click();
+    await device.locator('#copies').getByRole('link', { name: 'Resume.pdf' }).click();
     await expect(device.locator('#position')).toHaveText('2 / 2');
     await moveAndSync(page, 'Trang trước');
     await expect(page.locator('#position')).toHaveText('1 / 2');
@@ -455,7 +455,7 @@ test('an upload expiry after navigation hides the reader and rechecks access for
     await authenticate(other, 'switch-target@example.com', 'Tạo tài khoản');
     await authenticate(page, 'switch-source@example.com', 'Tạo tài khoản');
     await uploadFixture(page, 'Private.pdf');
-    await expect(page.getByRole('link', { name: 'Private.pdf' })).toBeVisible();
+    await expect(page.locator('#copies').getByRole('link', { name: 'Private.pdf' })).toBeVisible();
     const pending = Promise.withResolvers();
     const release = Promise.withResolvers();
     const activityStarted = Promise.withResolvers();
@@ -475,7 +475,7 @@ test('an upload expiry after navigation hides the reader and rechecks access for
     try {
       await uploadFixture(page, 'Interrupted.pdf');
       await pending.promise;
-      await page.getByRole('link', { name: 'Private.pdf' }).click();
+      await page.locator('#copies').getByRole('link', { name: 'Private.pdf' }).click();
       await expect(page.locator('#position')).toHaveText('1 / 2');
       await activityStarted.promise;
       const canceled = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/activity'));
@@ -576,7 +576,7 @@ for (const [operation, label] of [['delete', 'Xóa PDF'], ['clear-history', 'Xó
     const email = 'expired-' + operation + '@example.com';
     await authenticate(page, email, 'Tạo tài khoản');
     await uploadFixture(page, 'Keep.pdf');
-    await expect(page.getByRole('link', { name: 'Keep.pdf' })).toBeVisible();
+    await expect(page.locator('#copies').getByRole('link', { name: 'Keep.pdf' })).toBeVisible();
     let attempts = 0;
     await page.route('**/api/pdfs/*/' + operation, async (route) => {
       attempts++;
@@ -585,11 +585,11 @@ for (const [operation, label] of [['delete', 'Xóa PDF'], ['clear-history', 'Xó
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: label, exact: true }).click();
     await expect(page.getByRole('heading', { name: 'PageCanvas' })).toBeFocused();
-    await expect(page.getByRole('link', { name: 'Keep.pdf' })).toHaveCount(0);
+    await expect(page.locator('#copies').getByRole('link', { name: 'Keep.pdf' })).toHaveCount(0);
     await page.getByLabel('Email').fill(email);
     await page.getByLabel('Mật khẩu').fill('password-for-tests');
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-    await expect(page.getByRole('link', { name: 'Keep.pdf' })).toBeVisible();
+    await expect(page.locator('#copies').getByRole('link', { name: 'Keep.pdf' })).toBeVisible();
     expect(attempts).toBe(1);
   });
 }
@@ -609,11 +609,11 @@ test('a lost upload response requires deliberate retry and reuses the stored cop
   await upload.click();
   await expect(page.getByRole('alert')).toContainText('Vui lòng thử lại');
   await page.getByRole('button', { name: 'Tải lại thư viện' }).press('Enter');
-  await expect(page.getByRole('link', { name: 'Lost.pdf' })).toBeVisible();
+  await expect(page.locator('#copies').getByRole('link', { name: 'Lost.pdf' })).toBeVisible();
   expect(attempts).toBe(1);
   await upload.press('Enter');
   await expect(page.getByRole('status', { name: 'Kết quả tải lên' })).toContainText('PDF này đã có trong thư viện.');
-  await expect(page.getByRole('link', { name: 'Lost.pdf' })).toHaveCount(1);
+  await expect(page.locator('#copies').getByRole('link', { name: 'Lost.pdf' })).toHaveCount(1);
   expect(attempts).toBe(2);
 });
 
@@ -630,7 +630,7 @@ test('a malformed legacy destination recovers after authentication', async ({ pa
 test('a reader server failure offers retry and a deleted destination recovers to the library', async ({ page }) => {
   await authenticate(page, 'reader-retry@example.com', 'Tạo tài khoản');
   await uploadFixture(page, 'Retry.pdf');
-  const read = page.getByRole('link', { name: 'Retry.pdf' });
+  const read = page.locator('#copies').getByRole('link', { name: 'Retry.pdf' });
   await expect(read).toBeVisible();
   const destination = await read.getAttribute('href');
   const id = destination.split('/').at(-1);

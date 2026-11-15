@@ -59,3 +59,13 @@ export function pagesOnlyPdf() {
 }
 
 export const longWait = { timeout: 20_000 };
+
+export const post = (tab, id, operation, data) => tab.request.post(`/api/pdfs/${id}/${operation}`, { headers: { 'X-PageCanvas': '1' }, data });
+const activity = (tab, id, body) => post(tab, id, 'activity', JSON.stringify({ historyVersion: 0, ...body }));
+export const open = (tab, id) => activity(tab, id, { opened: true });
+export const moveTo = (tab, id, page) => activity(tab, id, { page, movedAt: Date.now() });
+
+// Waits until extraction has settled for this many documents, whatever the outcome.
+export async function waitForMetadata(tab, count) {
+  await expect.poll(async () => (await summaries(tab)).filter((copy) => copy.metadata !== 'processing').length, longWait).toBe(count);
+}

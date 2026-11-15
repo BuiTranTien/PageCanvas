@@ -9,9 +9,15 @@ const metadataStatus = {
 
 // Unknown values are left out rather than shown as zero.
 function pageSummary(position, pages) {
-  if (position != null) return <span>{pages != null ? `Trang ${position}/${pages}` : `Trang ${position}`}</span>;
+  if (position != null) {
+    return <span>{pages != null ? `Trang ${position}/${pages} (${Math.round(position / pages * 100)}%)` : `Trang ${position}`}</span>;
+  }
   return pages != null ? <span>{pages} trang</span> : null;
 }
+
+const byName = (a, b) => a.name.localeCompare(b.name, 'vi') || a.id.localeCompare(b.id);
+// Most recently opened first; documents never opened follow, ordered by name.
+const byRecentlyOpened = (a, b) => (b.lastOpened ?? -1) - (a.lastOpened ?? -1) || byName(a, b);
 
 export function Library({ account, request, navigate, signOut }) {
   const validation = useRef(null);
@@ -33,6 +39,9 @@ export function Library({ account, request, navigate, signOut }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState('');
+  const [savedOnly, setSavedOnly] = useState(false);
+  const [sortBy, setSortBy] = useState('recent');
 
   useLayoutEffect(() => {
     let active = true;
@@ -133,6 +142,14 @@ export function Library({ account, request, navigate, signOut }) {
   }
 
   const saved = copies.filter((copy) => copy.saved);
+  const needle = query.trim().toLocaleLowerCase('vi');
+  const filtering = needle !== '' || savedOnly;
+  const shown = copies
+    .filter((copy) => (!savedOnly || copy.saved) && copy.name.toLocaleLowerCase('vi').includes(needle))
+    .sort(sortBy === 'name' ? byName : byRecentlyOpened);
+  // Opening history plus a position qualifies, whether or not the document is saved; upload alone does not.
+  const continuing = copies.filter((copy) => copy.lastOpened != null && copy.position != null)
+    .sort((a, b) => b.lastOpened - a.lastOpened);
   return <section id="library">
     <h1 tabIndex={-1}>Thư viện riêng</h1>
     <p id="account">{account.email}</p>
@@ -153,45 +170,72 @@ export function Library({ account, request, navigate, signOut }) {
       }}>Tải lại thư viện</button>
     </>}
     {loading && <p role="status">Đang tải thư viện…</p>}
+    <section aria-labelledby="continue-title">
+      <h2 id="continue-title">Tiếp tục đọc</h2>
+      {!loading && !continuing.length && <p>Chưa có PDF nào để đọc tiếp.</p>}
+      <ul id="continue-reading">{continuing.map(({ id, name, position, pages }) => <li key={id} className="flex flex-wrap items-center gap-2">
+        {readLink(id, name)}
+        {pageSummary(position, pages)}
+      </li>)}</ul>
+    </section>
     <section aria-labelledby="saved-title">
       <h2 id="saved-title">PDF đã lưu</h2>
       {!loading && !saved.length && <p>Chưa có PDF đã lưu.</p>}
       <ul id="saved-copies">{saved.map(({ id, name }) => <li key={id}>{readLink(id, name)}</li>)}</ul>
     </section>
     <h2>Tất cả PDF</h2>
-    {!loading && !error && !copies.length && <p>Chưa có PDF trong thư viện.</p>}
-    <ul id="copies">{copies.map(({ id, name, saved, lastOpened, position, pages, thumbnail, metadata }) => <li key={id} className="flex flex-wrap items-start gap-3">
-      {thumbnail
-        ? <img src={thumbnail} alt={`Ảnh xem trước trang đầu của ${name}`} width="96" className="w-24 h-auto border border-slate-300 bg-white" />
-        : <div role="img" aria-label={metadata === 'processing' ? 'Đang tạo ảnh xem trước' : 'Không có ảnh xem trước'}
-            className="flex w-24 h-32 items-center justify-center border border-dashed border-slate-500 text-sm">PDF</div>}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-      {readLink(id, name)}
-      {pageSummary(position, pages)}
-      <span role="status" tabIndex={-1}>{metadata !== 'ready' && metadataStatus[metadata]}</span>
-      {metadata === 'failed' && <button disabled={busy} aria-label={`Thử lại ảnh xem trước và số trang của ${name}`}
-        onClick={async (event) => {
-          const status = event.currentTarget.closest('li').querySelector('[role="status"]');
-          // The button is replaced by progress feedback, so keep keyboard focus on that feedback.
-          if (await change(id, 'retry-metadata') && mounted.current && status.isConnected) status.focus();
-        }}>Thử lại ảnh xem trước và số trang</button>}
-      <button disabled={busy} onClick={() => change(id, 'save', String(!saved))}>
-        {saved ? 'Bỏ lưu PDF' : 'Lưu PDF'}
-      </button>
-      <button disabled={busy} onClick={() => {
-        if (confirm(`Xóa lịch sử đọc của “${name}”? PDF, trạng thái lưu và ảnh minh họa sẽ được giữ lại.`)) {
-          void change(id, 'clear-history');
-        }
-      }}>Xóa lịch sử đọc</button>
-      <button disabled={busy} onClick={() => {
-        if (confirm(`Xóa “${name}”, trạng thái lưu, lịch sử đọc và tất cả ảnh minh họa của PDF này?`)) {
-          void change(id, 'delete');
-        }
-      }}>Xóa PDF</button>
-      {lastOpened != null && <time dateTime={new Date(lastOpened).toISOString()}>
-        Mở lần cuối: {new Date(lastOpened).toLocaleString('vi-VN')}
-      </time>}
-      </div>
-    </li>)}</ul>
+    {!!copies.length && <div role="search" className="filters">
+      <label>Tìm theo tên tệp <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+      <label>Sắp xếp <select value={sortBy} onChange={(event) => setSortBy(event.target.value)}>
+        <option value="recent">Mở gần đây nhất</option>
+        <option value="name">Tên (A–Z)</option>
+      </select></label>
+      <label className="check"><input type="checkbox" checked={savedOnly} onChange={(event) => setSavedOnly(event.target.checked)} /> Chỉ hiện PDF đã lưu</label>
+    </div>}
+    {!loading && !error && !copies.length && <p>Chưa có PDF trong thư viện. Hãy chọn tệp PDF ở phía trên để tải lên.</p>}
+    {!!copies.length && !shown.length && <>
+      <p>Không có PDF nào khớp với bộ lọc hiện tại.</p>
+      <button onClick={() => {
+        setQuery('');
+        setSavedOnly(false);
+      }}>Xóa bộ lọc</button>
+    </>}
+    {!!copies.length && <p aria-live="polite">{filtering ? `Hiển thị ${shown.length}/${copies.length} PDF` : `${copies.length} PDF`}</p>}
+    <ul id="copies" className="m-0 grid list-none gap-4 p-0 min-[900px]:gap-6 grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))]">
+      {shown.map(({ id, name, saved, lastOpened, position, pages, thumbnail, metadata }) => <li key={id}
+        className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-300 bg-white p-3">
+        {thumbnail
+          ? <img src={thumbnail} alt={`Ảnh xem trước trang đầu của ${name}`} width="96" className="h-auto w-24 border border-slate-300 bg-white" />
+          : <div role="img" aria-label={metadata === 'processing' ? 'Đang tạo ảnh xem trước' : 'Không có ảnh xem trước'}
+              className="flex h-32 w-24 items-center justify-center border border-dashed border-slate-500 text-sm">PDF</div>}
+        {readLink(id, name)}
+        {pageSummary(position, pages)}
+        <span role="status" tabIndex={-1}>{metadata !== 'ready' && metadataStatus[metadata]}</span>
+        <div className="flex flex-wrap gap-2">
+          {metadata === 'failed' && <button disabled={busy} aria-label={`Thử lại ảnh xem trước và số trang của ${name}`}
+            onClick={async (event) => {
+              const status = event.currentTarget.closest('li').querySelector('[role="status"]');
+              // The button is replaced by progress feedback, so keep keyboard focus on that feedback.
+              if (await change(id, 'retry-metadata') && mounted.current && status.isConnected) status.focus();
+            }}>Thử lại ảnh xem trước và số trang</button>}
+          <button disabled={busy} onClick={() => change(id, 'save', String(!saved))}>
+            {saved ? 'Bỏ lưu PDF' : 'Lưu PDF'}
+          </button>
+          <button disabled={busy} onClick={() => {
+            if (confirm(`Xóa lịch sử đọc của “${name}”? PDF, trạng thái lưu và ảnh minh họa sẽ được giữ lại.`)) {
+              void change(id, 'clear-history');
+            }
+          }}>Xóa lịch sử đọc</button>
+          <button disabled={busy} onClick={() => {
+            if (confirm(`Xóa “${name}”, trạng thái lưu, lịch sử đọc và tất cả ảnh minh họa của PDF này?`)) {
+              void change(id, 'delete');
+            }
+          }}>Xóa PDF</button>
+        </div>
+        {lastOpened != null && <time dateTime={new Date(lastOpened).toISOString()}>
+          Mở lần cuối: {new Date(lastOpened).toLocaleString('vi-VN')}
+        </time>}
+      </li>)}
+    </ul>
   </section>;
 }

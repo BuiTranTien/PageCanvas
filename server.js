@@ -156,7 +156,7 @@ async function handle(request, response) {
   if (method === 'GET' && pathname === '/api/pdfs') {
     const copies = db.prepare(`
       SELECT pdfs.id, name, last_opened AS lastOpened, saved_pdfs.pdf_id IS NOT NULL AS saved,
-        CASE WHEN moved_at > 0 THEN reading_activity.page END AS position,
+        reading_activity.page AS position,
         pages, thumbnail IS NOT NULL AS hasThumbnail, COALESCE(failed, 0) AS failed
       FROM pdfs LEFT JOIN reading_activity ON reading_activity.pdf_id = pdfs.id
       LEFT JOIN saved_pdfs ON saved_pdfs.pdf_id = pdfs.id

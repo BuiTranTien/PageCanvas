@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { authenticate, card, longWait, pdfWithPages, summaries, unreadablePdf, uploadWithApi } from './metadata-fixtures.js';
+import { authenticate, card, longWait, pdfWithPages, summaries, unreadablePdf, uploadWithApi } from './pdf-fixtures.js';
 
 // The metadata project's server extracts at most two PDFs at a time and takes at least this long for each.
 const concurrency = 2;
@@ -80,7 +80,7 @@ test('reading works while extraction is pending, and failed extraction leaves an
   await expect(broken.getByRole('img', { name: 'Không có ảnh xem trước' })).toBeVisible();
   await expect(broken.getByText(/\d+ trang/)).toHaveCount(0);
   await expect(broken.getByRole('link', { name: 'Broken.pdf' })).toHaveAttribute('href', `/read/${brokenId}`);
-  await expect(card(page, 'Slow.pdf').getByText('2 trang', { exact: true })).toBeVisible(longWait);
+  await expect(card(page, 'Slow.pdf').getByText('Trang 1/2 (50%)', { exact: true })).toBeVisible(longWait);
 
   const copies = await summaries(page);
   expect(copies.find((copy) => copy.id === brokenId)).toMatchObject({

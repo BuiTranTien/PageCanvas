@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { authenticate, card, longWait, pagesOnlyPdf, pdfWithPages, summaries, unreadablePdf, uploadWithApi } from './metadata-fixtures.js';
+import { authenticate, card, longWait, pagesOnlyPdf, pdfWithPages, summaries, unreadablePdf, uploadWithApi } from './pdf-fixtures.js';
 
 // These tests own their server so they can kill it mid-extraction and restart it on the same SQLite file.
 const port = process.env.PAGECANVAS_RECOVERY_TEST_PORT || '4188';
