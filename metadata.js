@@ -6,6 +6,8 @@ const thumbnailWidth = 320;
 // Bound the work one PDF can cost: a maximum thumbnail height and a time limit per extraction.
 const maxThumbnailHeight = 960;
 const extractionTimeoutMs = 60_000;
+// A library visit queues at most this many of the owner's unfinished documents at a time.
+const backfillBatchSize = 3;
 const resource = (directory) => fileURLToPath(new URL('./node_modules/pdfjs-dist/' + directory + '/', import.meta.url)).replaceAll('\\', '/');
 
 // Reads the page count and renders the first page. The two results succeed or fail independently.
@@ -28,7 +30,7 @@ async function extract(bytes, keep) {
     context.fillStyle = 'white';
     context.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvas, canvasContext: context, viewport }).promise;
-    keep({ thumbnail: canvas.toBuffer('image/png') });
+    keep({ thumbnail: canvas.toBuffer('image/png'), failed: 0 });
   } finally {
     clearTimeout(timer);
     await task.destroy();
@@ -74,6 +76,12 @@ export function createMetadata(db, { concurrency = 2, delay = 0 } = {}) {
     }
   }
 
+  function status({ id, pages, hasThumbnail, failed }) {
+    if (pending.has(id)) return 'processing';
+    if (failed) return 'failed';
+    return pages != null && hasThumbnail ? 'ready' : 'missing';
+  }
+
   function drain() {
     while (running < concurrency && waiting.length) {
       const id = waiting.shift();
@@ -93,10 +101,22 @@ export function createMetadata(db, { concurrency = 2, delay = 0 } = {}) {
       waiting.push(id);
       drain();
     },
-    status({ pages, hasThumbnail, failed }, id) {
-      if (pending.has(id)) return 'processing';
-      if (failed) return 'failed';
-      return pages != null && hasThumbnail ? 'ready' : 'missing';
+    status,
+    /** Queues the owner's never-processed or interrupted documents, one small batch per library visit. */
+    backfill(ownerRows) {
+      const queued = ownerRows.filter((row) => pending.has(row.id)).length;
+      ownerRows.filter((row) => status(row) === 'missing').slice(0, Math.max(0, backfillBatchSize - queued))
+        .forEach((row) => this.schedule(row.id));
+    },
+    /** Requeues one recorded failure on the owner's explicit request. Returns the status, or undefined if not theirs. */
+    retry(id, owner) {
+      const row = db.prepare(`
+        SELECT pdfs.id, pages, thumbnail IS NOT NULL AS hasThumbnail, COALESCE(failed, 0) AS failed
+        FROM pdfs LEFT JOIN pdf_metadata ON pdf_metadata.pdf_id = pdfs.id WHERE pdfs.id = ? AND owner = ?
+      `).get(id, owner);
+      if (!row) return undefined;
+      if (status(row) === 'failed') this.schedule(id);
+      return status(row);
     },
     thumbnail(id, owner) {
       return db.prepare(`

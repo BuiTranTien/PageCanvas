@@ -19,7 +19,7 @@ Uploads, deletions, and history clearing require a new action after sign-in. If 
 
 The server binds to loopback by default and stores accounts, sessions, and PDFs in `pagecanvas.sqlite`. Set `PAGECANVAS_DB` to use another database path. For a deployment behind HTTPS, set `PAGECANVAS_SECURE_COOKIE=1`.
 
-After a PDF is stored, the server extracts its page count and a first-page thumbnail in the background, two PDFs at a time (`PAGECANVAS_METADATA_CONCURRENCY`). Upload success never waits for it, reading never depends on it, and it records no reading activity and starts no illustrations. Library cards show the thumbnail and page count when available, or a placeholder with a status. `PAGECANVAS_METADATA_DELAY_MS` slows extraction for tests.
+After a PDF is stored, the server extracts its page count and a first-page thumbnail in the background, two PDFs at a time (`PAGECANVAS_METADATA_CONCURRENCY`). Upload success never waits for it, reading never depends on it, and it records no reading activity and starts no illustrations. Library cards show the thumbnail and page count when available, or a placeholder with a status. `PAGECANVAS_METADATA_DELAY_MS` slows extraction for tests. Each time you open the library, the server also queues up to three of your PDFs whose metadata was never processed or was interrupted by a restart, so older PDFs fill in gradually. A PDF whose extraction failed is not retried automatically: use **Thử lại ảnh xem trước và số trang** on its card.
 
 For frontend development, keep the backend running with `npm start` and launch `npm run dev` in a second terminal. Open the Vite URL printed in the terminal. Vite proxies API requests to port 3000 by default. Set the same `PORT` in both terminals if using a different backend port.
 

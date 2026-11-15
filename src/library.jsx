@@ -167,7 +167,14 @@ export function Library({ account, request, navigate, signOut }) {
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
       {readLink(id, name)}
       {pageSummary(position, pages)}
-      <span role="status">{metadata !== 'ready' && metadataStatus[metadata]}</span>
+      <span role="status" tabIndex={-1}>{metadata !== 'ready' && metadataStatus[metadata]}</span>
+      {metadata === 'failed' && <button disabled={busy} aria-label={`Thử lại ảnh xem trước và số trang của ${name}`}
+        onClick={async (event) => {
+          const status = event.currentTarget.closest('li').querySelector('[role="status"]');
+          await change(id, 'retry-metadata');
+          // The button is replaced by progress feedback, so keep keyboard focus on that feedback.
+          if (mounted.current) status.focus();
+        }}>Thử lại ảnh xem trước và số trang</button>}
       <button disabled={busy} onClick={() => change(id, 'save', String(!saved))}>
         {saved ? 'Bỏ lưu PDF' : 'Lưu PDF'}
       </button>

@@ -163,10 +163,11 @@ async function handle(request, response) {
       LEFT JOIN pdf_metadata ON pdf_metadata.pdf_id = pdfs.id
       WHERE owner = ? ORDER BY name, pdfs.id
     `).all(session.owner);
+    metadata.backfill(copies);
     return send(response, 200, copies.map(({ hasThumbnail, failed, ...copy }) => ({
       ...copy,
       thumbnail: hasThumbnail ? `/api/pdfs/${copy.id}/thumbnail` : null,
-      metadata: metadata.status({ pages: copy.pages, hasThumbnail, failed }, copy.id),
+      metadata: metadata.status({ id: copy.id, pages: copy.pages, hasThumbnail, failed }),
     })));
   }
   if (method === 'POST' && pathname === '/api/pdfs') {
@@ -231,6 +232,12 @@ async function handle(request, response) {
     const removed = db.prepare('DELETE FROM pdfs WHERE id = ? AND owner = ?').run(deleteId, session.owner);
     if (!removed.changes) return send(response, 404, { error: 'Không tìm thấy PDF.' });
     return send(response, 200, {});
+  }
+  const retryId = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/retry-metadata$/)?.[1];
+  if (method === 'POST' && retryId) {
+    const status = metadata.retry(retryId, session.owner);
+    if (!status) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+    return send(response, 200, { metadata: status });
   }
   const savedId = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/save$/)?.[1];
   if (method === 'POST' && savedId) {

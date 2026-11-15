@@ -12,8 +12,8 @@ export default defineConfig({
     channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
   },
   projects: [
-    { name: 'app', testIgnore: 'metadata.spec.js', use: { baseURL } },
-    { name: 'metadata', testMatch: 'metadata.spec.js', use: { baseURL: metadataURL } },
+    { name: 'app', testIgnore: /metadata.*\.spec\.js/, use: { baseURL } },
+    { name: 'metadata', testMatch: /metadata.*\.spec\.js/, use: { baseURL: metadataURL } },
   ],
   webServer: [
     { command: 'npm run build && node server.js', env: { ...env, PORT: port }, url: baseURL },
