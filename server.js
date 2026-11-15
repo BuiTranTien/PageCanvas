@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { createIllustrations } from './illustrations.js';
+import { createMetadata } from './metadata.js';
 
 const deriveKey = promisify(scrypt);
 const db = new DatabaseSync(process.env.PAGECANVAS_DB || 'pagecanvas.sqlite', { timeout: 5000 });
@@ -37,6 +38,10 @@ if (!db.prepare('PRAGMA table_info(pdfs)').all().some((column) => column.name ==
   db.exec('ALTER TABLE pdfs ADD COLUMN history_version INTEGER NOT NULL DEFAULT 0');
 }
 const illustrations = createIllustrations(db);
+const metadata = createMetadata(db, {
+  concurrency: Number(process.env.PAGECANVAS_METADATA_CONCURRENCY) || 2,
+  delay: Number(process.env.PAGECANVAS_METADATA_DELAY_MS) || 0,
+});
 
 const assetTypes = {
   css: 'text/css', js: 'text/javascript', mjs: 'text/javascript',
@@ -150,12 +155,19 @@ async function handle(request, response) {
   }
   if (method === 'GET' && pathname === '/api/pdfs') {
     const copies = db.prepare(`
-      SELECT pdfs.id, name, last_opened AS lastOpened, saved_pdfs.pdf_id IS NOT NULL AS saved
+      SELECT pdfs.id, name, last_opened AS lastOpened, saved_pdfs.pdf_id IS NOT NULL AS saved,
+        CASE WHEN moved_at > 0 THEN reading_activity.page END AS position,
+        pages, thumbnail IS NOT NULL AS hasThumbnail, COALESCE(failed, 0) AS failed
       FROM pdfs LEFT JOIN reading_activity ON reading_activity.pdf_id = pdfs.id
       LEFT JOIN saved_pdfs ON saved_pdfs.pdf_id = pdfs.id
+      LEFT JOIN pdf_metadata ON pdf_metadata.pdf_id = pdfs.id
       WHERE owner = ? ORDER BY name, pdfs.id
     `).all(session.owner);
-    return send(response, 200, copies);
+    return send(response, 200, copies.map(({ hasThumbnail, failed, ...copy }) => ({
+      ...copy,
+      thumbnail: hasThumbnail ? `/api/pdfs/${copy.id}/thumbnail` : null,
+      metadata: metadata.status({ pages: copy.pages, hasThumbnail, failed }, copy.id),
+    })));
   }
   if (method === 'POST' && pathname === '/api/pdfs') {
     const name = url.searchParams.get('name')?.trim();
@@ -168,6 +180,7 @@ async function handle(request, response) {
     const inserted = db.prepare('INSERT INTO pdfs (id, owner, name, digest, bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT(owner, digest) DO NOTHING')
       .run(randomUUID(), session.owner, name, hash, bytes);
     const copy = db.prepare('SELECT id FROM pdfs WHERE owner = ? AND digest = ?').get(session.owner, hash);
+    if (inserted.changes) metadata.schedule(copy.id);
     return send(response, 200, { ...copy, duplicate: !inserted.changes });
   }
 
@@ -195,6 +208,21 @@ async function handle(request, response) {
     }
     if (!result) return send(response, 404, { error: 'Không tìm thấy minh họa.' });
     return send(response, 200, { status: result.status, hasImage: Boolean(result.hasImage) });
+  }
+
+  const thumbnailId = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})\/thumbnail$/)?.[1];
+  if (method === 'GET' && thumbnailId) {
+    const thumbnail = metadata.thumbnail(thumbnailId, session.owner);
+    if (!thumbnail) return send(response, 404, { error: 'Không tìm thấy ảnh xem trước.' });
+    // Revalidate on every use so another account on this browser can never be served a cached copy.
+    const etag = `"${digest(thumbnail)}"`;
+    const headers = { 'Cache-Control': 'private, no-cache', ETag: etag };
+    if (request.headers['if-none-match'] === etag) {
+      response.writeHead(304, headers);
+      return response.end();
+    }
+    response.writeHead(200, { ...headers, 'Content-Type': 'image/png' });
+    return response.end(thumbnail);
   }
 
   const id = pathname.match(/^\/api\/pdfs\/([a-f0-9-]{36})$/)?.[1];

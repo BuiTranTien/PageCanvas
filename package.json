@@ -8,11 +8,12 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "test": "playwright test",
-    "check": "node --check server.js && node --check illustrations.js && node --check vite.config.js && node --check src/api.js && node --check src/pdf.js && node --check tests/reader.spec.js && node --check tests/illustrations.spec.js && npm run build",
+    "check": "node --check server.js && node --check illustrations.js && node --check metadata.js && node --check vite.config.js && node --check src/api.js && node --check src/pdf.js && node --check tests/reader.spec.js && node --check tests/illustrations.spec.js && node --check tests/metadata.spec.js && npm run build",
     "dev": "vite",
     "build": "vite build"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.1.1",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

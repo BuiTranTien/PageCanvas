@@ -1,6 +1,18 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { loadPdf } from './pdf.js';
 
+const metadataStatus = {
+  processing: 'Đang tạo ảnh xem trước và đếm trang…',
+  failed: 'Không thể tạo ảnh xem trước hoặc đếm trang.',
+  missing: 'Chưa có ảnh xem trước và số trang.',
+};
+
+// Unknown values are left out rather than shown as zero.
+function pageSummary(position, pages) {
+  if (position != null) return <span>{pages != null ? `Trang ${position}/${pages}` : `Trang ${position}`}</span>;
+  return pages != null ? <span>{pages} trang</span> : null;
+}
+
 export function Library({ account, request, navigate, signOut }) {
   const validation = useRef(null);
   const mounted = useRef(false);
@@ -41,6 +53,14 @@ export function Library({ account, request, navigate, signOut }) {
       controller.abort();
     };
   }, [request, retry]);
+
+  // Metadata appears shortly after upload, so refresh only while some document is still being processed.
+  const waiting = copies.some((copy) => copy.metadata === 'processing');
+  useLayoutEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setRetry((value) => value + 1), 1000);
+    return () => clearTimeout(timer);
+  }, [waiting, copies]);
 
   async function upload(event) {
     event.preventDefault();
@@ -139,8 +159,15 @@ export function Library({ account, request, navigate, signOut }) {
     </section>
     <h2>Tất cả PDF</h2>
     {!loading && !error && !copies.length && <p>Chưa có PDF trong thư viện.</p>}
-    <ul id="copies">{copies.map(({ id, name, saved, lastOpened }) => <li key={id} className="flex flex-wrap items-center gap-2">
+    <ul id="copies">{copies.map(({ id, name, saved, lastOpened, position, pages, thumbnail, metadata }) => <li key={id} className="flex flex-wrap items-start gap-3">
+      {thumbnail
+        ? <img src={thumbnail} alt={`Ảnh xem trước trang đầu của ${name}`} width="96" className="w-24 h-auto border border-slate-300 bg-white" />
+        : <div role="img" aria-label={metadata === 'processing' ? 'Đang tạo ảnh xem trước' : 'Không có ảnh xem trước'}
+            className="flex w-24 h-32 items-center justify-center border border-dashed border-slate-500 text-sm">PDF</div>}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
       {readLink(id, name)}
+      {pageSummary(position, pages)}
+      <span role="status">{metadata !== 'ready' && metadataStatus[metadata]}</span>
       <button disabled={busy} onClick={() => change(id, 'save', String(!saved))}>
         {saved ? 'Bỏ lưu PDF' : 'Lưu PDF'}
       </button>
@@ -157,6 +184,7 @@ export function Library({ account, request, navigate, signOut }) {
       {lastOpened != null && <time dateTime={new Date(lastOpened).toISOString()}>
         Mở lần cuối: {new Date(lastOpened).toLocaleString('vi-VN')}
       </time>}
+      </div>
     </li>)}</ul>
   </section>;
 }
