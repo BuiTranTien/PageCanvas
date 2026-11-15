@@ -71,7 +71,7 @@ test('unfinished metadata resumes in small batches after a restart and keeps per
   }
   const copies = await summaries(page);
   expect(copies.every((copy) => copy.metadata === 'ready' && copy.lastOpened == null && copy.position == null)).toBe(true);
-  expect((await page.request.get(`/api/pdfs/${copies[0].id}/pages/1/illustration`)).status()).toBe(404);
+  for (const { id } of copies) expect((await page.request.get(`/api/pdfs/${id}/pages/1/illustration`)).status()).toBe(404);
 });
 
 test('recorded failures wait for an explicit keyboard retry and keep partial results', async ({ page }) => {
@@ -99,10 +99,12 @@ test('recorded failures wait for an explicit keyboard retry and keep partial res
 
   const broken = card(page, 'Broken.pdf');
   const retry = broken.getByRole('button', { name: 'Thử lại ảnh xem trước và số trang của Broken.pdf' });
-  await retry.focus();
+  await broken.getByRole('link', { name: 'Broken.pdf' }).focus();
+  await page.keyboard.press('Tab');
   await expect(retry).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(broken.getByText('Đang tạo ảnh xem trước và đếm trang…')).toBeVisible();
+  await expect(broken.getByRole('status')).toBeFocused();
   // Only the document whose retry was requested was reprocessed.
   expect((await statusOf(partialId)).metadata).toBe('failed');
   await expect(broken.getByText('Không thể tạo ảnh xem trước hoặc đếm trang.')).toBeVisible(longWait);

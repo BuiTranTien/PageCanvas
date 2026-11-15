@@ -109,6 +109,7 @@ export function Library({ account, request, navigate, signOut }) {
         if (operation === 'delete') setResult((copy) => copy?.id === id ? null : copy);
         setRetry((value) => value + 1);
       }
+      return true;
     } catch (failure) {
       if (mounted.current && failure.name !== 'AbortError') {
         setError(failure.status === 404 ? 'Tài liệu này không khả dụng' : failure.message);
@@ -171,9 +172,8 @@ export function Library({ account, request, navigate, signOut }) {
       {metadata === 'failed' && <button disabled={busy} aria-label={`Thử lại ảnh xem trước và số trang của ${name}`}
         onClick={async (event) => {
           const status = event.currentTarget.closest('li').querySelector('[role="status"]');
-          await change(id, 'retry-metadata');
           // The button is replaced by progress feedback, so keep keyboard focus on that feedback.
-          if (mounted.current) status.focus();
+          if (await change(id, 'retry-metadata') && mounted.current && status.isConnected) status.focus();
         }}>Thử lại ảnh xem trước và số trang</button>}
       <button disabled={busy} onClick={() => change(id, 'save', String(!saved))}>
         {saved ? 'Bỏ lưu PDF' : 'Lưu PDF'}

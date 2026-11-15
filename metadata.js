@@ -102,7 +102,10 @@ export function createMetadata(db, { concurrency = 2, delay = 0 } = {}) {
       drain();
     },
     status,
-    /** Queues the owner's never-processed or interrupted documents, one small batch per library visit. */
+    /**
+     * Queues the owner's never-processed or interrupted documents, a small batch per request: an open library
+     * keeps refreshing while work remains, so it drains the backlog without flooding the queue.
+     */
     backfill(ownerRows) {
       const queued = ownerRows.filter((row) => pending.has(row.id)).length;
       ownerRows.filter((row) => status(row) === 'missing').slice(0, Math.max(0, backfillBatchSize - queued))
