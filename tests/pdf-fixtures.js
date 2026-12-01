@@ -30,6 +30,19 @@ export function pdfWithPages(count, label) {
   return assemble(objects);
 }
 
+// One page of Japanese text in a CID font, which PDF.js can only render with its bundled CMaps.
+export function japanesePdf() {
+  const content = 'BT /F1 24 Tf 40 300 Td <65E5672C> Tj ET\n';
+  return assemble([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 4 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H /DescendantFonts [5 0 R] >>',
+    '<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiMin-W3 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> >>',
+    `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+  ]);
+}
+
 // Page 1 renders; page 2 is a null object, so opening it fails while the page count stays readable.
 export function pdfWithBrokenSecondPage() {
   const content = 'BT /F1 24 Tf 40 300 Td (Broken first page) Tj ET\n';

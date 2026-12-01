@@ -1,89 +1,30 @@
 import { test, expect } from '@playwright/test';
-import { spawn } from 'node:child_process';
-import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { authenticate, longWait, pdfWithPages, uploadWithApi } from './pdf-fixtures.js';
+import { controlledProvider, ownServer } from './test-servers.js';
 
 // This file owns its server and illustration provider so it can hold every provider answer,
 // restart mid-job on the same SQLite file, and never share provider state with other files.
-const port = process.env.PAGECANVAS_ILLUSTRATION_TEST_PORT || '4189';
-const providerPort = process.env.PAGECANVAS_PROVIDER_TEST_PORT || '4193';
+const port = Number(process.env.PAGECANVAS_ILLUSTRATION_TEST_PORT || 4189);
+const providerPort = Number(process.env.PAGECANVAS_PROVIDER_TEST_PORT || 4193);
 test.use({ baseURL: 'http://127.0.0.1:' + port });
 
-const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
-const held = { classify: [], image: [] };
-let holdClassify = false;
-let imageRequests = 0;
 let provider;
-let directory;
 let server;
 
-const hold = (kind) => new Promise((resolve) => held[kind].push(resolve));
-// Answers the oldest held provider request of that kind with 'ok' or 'fail'.
-async function release(kind, outcome) {
-  await expect.poll(() => held[kind].length, longWait).toBeGreaterThan(0);
-  held[kind].shift()(outcome);
-}
-
-async function startServer() {
-  server = spawn(process.execPath, [fileURLToPath(new URL('../server.js', import.meta.url))], {
-    env: {
-      ...process.env, PORT: port, PAGECANVAS_DB: path.join(directory, 'library.sqlite'),
-      CLOUDFLARE_ACCOUNT_ID: 'test-account', CLOUDFLARE_API_TOKEN: 'test-token',
-      CLOUDFLARE_API_BASE_URL: 'http://127.0.0.1:' + providerPort,
-    },
-    stdio: process.env.DEBUG_ILLUSTRATION_SERVER ? 'inherit' : 'ignore',
-  });
-  await expect.poll(() => fetch(`http://127.0.0.1:${port}/api/session`).then((response) => response.status, () => 0), longWait).toBe(401);
-}
-
-async function stopServer() {
-  if (!server) return;
-  const exited = new Promise((resolve) => server.once('exit', resolve));
-  server.kill('SIGKILL');
-  await exited;
-  server = undefined;
-}
-
 test.beforeAll(async () => {
-  provider = createServer(async (request, response) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const body = JSON.parse(Buffer.concat(chunks));
-    response.setHeader('Content-Type', 'application/json');
-    if (request.url.endsWith('/llama-3.3-70b-instruct-fp8-fast')) {
-      if (holdClassify) await hold('classify');
-      const eligible = /fox/.test(body.messages.find((message) => message.role === 'user').content);
-      response.end(JSON.stringify({ success: true, result: { response: { eligible, prompt: eligible ? 'A fox' : '' } } }));
-    } else if (request.url.endsWith('/flux-1-schnell')) {
-      imageRequests += 1;
-      const outcome = await hold('image');
-      response.end(JSON.stringify(outcome === 'ok' ? { success: true, result: { image: png } } : { success: false }));
-    } else {
-      response.writeHead(404);
-      response.end('{}');
-    }
-  });
-  await new Promise((resolve) => provider.listen(Number(providerPort), '127.0.0.1', resolve));
-  directory = await mkdtemp(path.join(tmpdir(), 'pagecanvas-illustrations-'));
-  await startServer();
+  provider = await controlledProvider(providerPort);
+  server = await ownServer({ port, providerPort });
 });
 
 test.afterAll(async () => {
-  await stopServer();
-  for (const resolve of [...held.classify, ...held.image]) resolve('fail');
-  provider.closeAllConnections();
-  await new Promise((resolve) => provider.close(resolve));
-  await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+  await server?.discard();
+  await provider?.close();
 });
 
 test.beforeEach(() => {
   // Earlier tests' unanswered jobs fail so they cannot be mistaken for this test's work.
-  for (const resolve of [...held.classify.splice(0), ...held.image.splice(0)]) resolve('fail');
-  holdClassify = false;
+  provider.failPending();
+  provider.holdClassify = false;
 });
 
 const panel = (page) => page.getByRole('region', { name: 'Minh họa' });
@@ -125,7 +66,7 @@ test('the panel checks first, then shows each actual state with only its own act
   await authenticate(page, 'states@example.com');
   const id = await uploadWithApi(page, 'Fox.pdf', eligiblePdf(2));
   const answer = await holdNext(page, `**/api/pdfs/${id}/pages/1/illustration`);
-  holdClassify = true;
+  provider.holdClassify = true;
   await openPdf(page, id, 2);
 
   // No response yet: checking feedback, never an inferred processing state.
@@ -135,18 +76,18 @@ test('the panel checks first, then shows each actual state with only its own act
   await expect(status(page)).toHaveText('Đang kiểm tra nội dung trang…');
   await expect(panel(page).getByRole('button')).toHaveCount(0);
   // The page shows assessing as soon as the job is claimed, before its text reaches the provider.
-  await release('classify');
-  holdClassify = false;
+  await provider.release('classify');
+  provider.holdClassify = false;
   await expect(status(page)).toHaveText('Đang tạo minh họa…');
   await expect(panel(page).getByRole('button')).toHaveCount(0);
-  await release('image', 'ok');
+  await provider.release('image', 'ok');
   await expect(panel(page).getByRole('img', { name: 'Minh họa cho trang 1' })).toBeVisible();
   await expect(status(page)).toHaveText('Minh họa đã sẵn sàng.');
   await expect(panel(page).getByRole('button')).toHaveText(['Tạo lại']);
 
   await page.getByRole('button', { name: 'Trang sau' }).click();
   await expect(status(page)).toHaveText('Đang tạo minh họa…');
-  await release('image', 'fail');
+  await provider.release('image', 'fail');
   await expect(status(page)).toHaveText('Không thể tạo minh họa. Vui lòng thử lại.');
   await expect(panel(page).getByRole('button')).toHaveText(['Thử lại']);
   await expect(panel(page).getByRole('img')).toHaveCount(0);
@@ -155,13 +96,13 @@ test('the panel checks first, then shows each actual state with only its own act
 test('a skipped page explains why and offers no generation retry', async ({ page }) => {
   await authenticate(page, 'skipped@example.com');
   const id = await uploadWithApi(page, 'Heading.pdf', pdfWithPages(1, 'Chapter heading'));
-  const started = imageRequests;
+  const started = provider.imageRequests;
   await openPdf(page, id, 1);
   await expect(status(page)).toHaveText('Trang này không có đủ văn bản để tạo minh họa');
   await expect(panel(page).getByRole('button')).toHaveCount(0);
   await page.reload();
   await expect(status(page)).toHaveText('Trang này không có đủ văn bản để tạo minh họa');
-  expect(imageRequests).toBe(started);
+  expect(provider.imageRequests).toBe(started);
 });
 
 test('regeneration keeps the saved image, ignores repeated clicks and never refetches it while waiting', async ({ page }) => {
@@ -169,7 +110,7 @@ test('regeneration keeps the saved image, ignores repeated clicks and never refe
   await authenticate(page, 'regenerate@example.com');
   const id = await uploadWithApi(page, 'Fox.pdf', eligiblePdf(1));
   await openPdf(page, id, 1);
-  await release('image', 'ok');
+  await provider.release('image', 'ok');
   const image = panel(page).getByRole('img', { name: 'Minh họa cho trang 1' });
   await expect(image).toBeVisible();
   await expect.poll(() => traffic.imageReads).toBe(1);
@@ -185,12 +126,12 @@ test('regeneration keeps the saved image, ignores repeated clicks and never refe
   await expect.poll(() => traffic.statusReads, longWait).toBeGreaterThan(reads + 1);
   expect(traffic.imageReads).toBe(1);
 
-  await release('image', 'fail');
+  await provider.release('image', 'fail');
   await expect(status(page)).toContainText('Không thể tạo minh họa. Vui lòng thử lại.');
   await expect(status(page)).toContainText('Ảnh trước đó vẫn được giữ');
   await expect(image).toBeVisible();
   await panel(page).getByRole('button', { name: 'Thử lại' }).click();
-  await release('image', 'ok');
+  await provider.release('image', 'ok');
   await expect(panel(page).getByRole('button', { name: 'Tạo lại' })).toBeVisible();
   await expect(image).toBeVisible();
   // Only the finished replacement is downloaded.
@@ -206,9 +147,9 @@ test('a closed panel and the PDF tab still start processing and show only a smal
   await page.getByRole('button', { name: 'Ẩn minh họa' }).click();
 
   const id = await uploadWithApi(page, 'Fox.pdf', eligiblePdf(2));
-  const started = imageRequests;
+  const started = provider.imageRequests;
   await openPdf(page, id, 2);
-  await expect.poll(() => imageRequests).toBe(started + 1);
+  await expect.poll(() => provider.imageRequests).toBe(started + 1);
   const toggle = page.getByRole('button', { name: /^Hiện minh họa/ });
   await expect(toggle).toHaveAccessibleName('Hiện minh họa · đang tạo');
   await expect(panel(page)).toBeHidden();
@@ -219,10 +160,10 @@ test('a closed panel and the PDF tab still start processing and show only a smal
   await page.getByRole('button', { name: 'Trang sau' }).click();
   await expect(page.locator('#position')).toHaveText('2 / 2');
   await expect(page.getByText('A fox in the forest page 2', { exact: true })).toBeVisible();
-  await expect.poll(() => imageRequests).toBe(started + 2);
+  await expect.poll(() => provider.imageRequests).toBe(started + 2);
   await page.getByRole('button', { name: 'Trang trước' }).click();
   await expect(page.locator('#position')).toHaveText('1 / 2');
-  await release('image', 'ok');
+  await provider.release('image', 'ok');
   await expect(toggle).toHaveAccessibleName('Hiện minh họa · đã có');
   await expect(panel(page)).toBeHidden();
 
@@ -232,7 +173,7 @@ test('a closed panel and the PDF tab still start processing and show only a smal
   await expect(pdfTab).toHaveAttribute('aria-selected', 'true');
   await expect(illustrationTab).toHaveAccessibleName('Minh họa · đã có');
   await page.getByRole('button', { name: 'Trang sau' }).click();
-  await release('image', 'fail');
+  await provider.release('image', 'fail');
   await expect(illustrationTab).toHaveAccessibleName('Minh họa · lỗi');
   await expect(pdfTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('A fox in the forest page 2', { exact: true })).toBeVisible();
@@ -244,16 +185,16 @@ test('status and image fetch failures reload what failed without starting genera
   const id = await uploadWithApi(page, 'Fox.pdf', eligiblePdf(2));
   // When the opening request itself fails, the reload repeats that opening: the page's first job.
   await page.route(`**/api/pdfs/${id}/pages/1/illustration`, (route) => route.abort(), { times: 1 });
-  const notStarted = imageRequests;
+  const notStarted = provider.imageRequests;
   await openPdf(page, id, 2);
   await expect(status(page)).toHaveText('Không thể tải trạng thái minh họa.');
   await expect(panel(page).getByRole('button')).toHaveText(['Tải lại trạng thái']);
-  expect(imageRequests).toBe(notStarted);
+  expect(provider.imageRequests).toBe(notStarted);
   await panel(page).getByRole('button', { name: 'Tải lại trạng thái' }).click();
   await expect(status(page)).toHaveText('Đang tạo minh họa…');
-  await release('image', 'ok');
+  await provider.release('image', 'ok');
   await expect(panel(page).getByRole('img')).toBeVisible();
-  expect(imageRequests).toBe(notStarted + 1);
+  expect(provider.imageRequests).toBe(notStarted + 1);
 
   // An image download failure offers an image reload only.
   await page.route(`**/api/pdfs/${id}/pages/1/illustration/image`, (route) => route.abort(), { times: 1 });
@@ -274,14 +215,14 @@ test('status and image fetch failures reload what failed without starting genera
   await page.route(statusPath, (route) => route.request().method() === 'GET' ? route.abort() : route.continue());
   await expect(status(page)).toHaveText('Không thể tải trạng thái minh họa.', longWait);
   await expect(panel(page).getByRole('button')).toHaveText(['Tải lại trạng thái']);
-  await release('image', 'fail');
+  await provider.release('image', 'fail');
   await page.unroute(statusPath);
-  const generated = imageRequests;
+  const generated = provider.imageRequests;
   await panel(page).getByRole('button', { name: 'Tải lại trạng thái' }).click();
   await expect(status(page)).toHaveText('Không thể tạo minh họa. Vui lòng thử lại.');
   await expect(panel(page).getByRole('button')).toHaveText(['Thử lại']);
   expect(traffic.retries).toBe(0);
-  expect(imageRequests).toBe(generated);
+  expect(provider.imageRequests).toBe(generated);
 });
 
 test('late results stay with their own page and returning shows the saved image', async ({ page }) => {
@@ -289,13 +230,13 @@ test('late results stay with their own page and returning shows the saved image'
   await authenticate(page, 'late@example.com');
   const id = await uploadWithApi(page, 'Fox.pdf', eligiblePdf(3));
   await openPdf(page, id, 3);
-  await expect.poll(() => held.image.length).toBe(1);
+  await expect.poll(() => provider.waiting('image')).toBe(1);
   await page.getByRole('button', { name: 'Trang sau' }).click();
   await expect(page.locator('#position')).toHaveText('2 / 3');
-  await expect.poll(() => held.image.length).toBe(2);
+  await expect.poll(() => provider.waiting('image')).toBe(2);
 
   // Page 1 finishes while page 2 is open: page 2 keeps its own state.
-  await release('image', 'ok');
+  await provider.release('image', 'ok');
   const reads = traffic.statusReads;
   await expect.poll(() => traffic.statusReads, longWait).toBeGreaterThan(reads + 1);
   await expect(status(page)).toHaveText('Đang tạo minh họa…');
@@ -324,16 +265,16 @@ test('a restart marks the active job failed and Retry recovers it', async ({ pag
   const id = await uploadWithApi(page, 'Fox.pdf', eligiblePdf(1));
   await openPdf(page, id, 1);
   await expect(status(page)).toHaveText('Đang tạo minh họa…');
-  await expect.poll(() => held.image.length).toBe(1);
+  await expect.poll(() => provider.waiting('image')).toBe(1);
 
-  await stopServer();
+  await server.stop();
   // The killed server's job can no longer receive an answer; fail it so nothing is left waiting.
-  for (const resolve of held.image.splice(0)) resolve('fail');
-  await startServer();
+  provider.failPending();
+  await server.start();
   await page.reload();
   await expect(status(page)).toHaveText('Không thể tạo minh họa. Vui lòng thử lại.');
   await panel(page).getByRole('button', { name: 'Thử lại' }).click();
   await expect(status(page)).toHaveText('Đang tạo minh họa…');
-  await release('image', 'ok');
+  await provider.release('image', 'ok');
   await expect(panel(page).getByRole('img', { name: 'Minh họa cho trang 1' })).toBeVisible();
 });

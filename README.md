@@ -21,6 +21,16 @@ The server binds to loopback by default and stores accounts, sessions, and PDFs 
 
 After a PDF is stored, the server extracts its page count and a first-page thumbnail in the background, two PDFs at a time (`PAGECANVAS_METADATA_CONCURRENCY`). Upload success never waits for it, reading never depends on it, and it records no reading activity and starts no illustrations. Library cards show the thumbnail and page count when available, or a placeholder with a status. `PAGECANVAS_METADATA_DELAY_MS` slows extraction for tests. While you have the library open, the server also queues up to three of your PDFs at a time whose metadata was never processed or was interrupted by a restart, so older PDFs fill in gradually. A PDF whose extraction failed is not retried automatically: use **Thử lại ảnh xem trước và số trang** on its card. The library lists documents as cards in a responsive grid. **Tiếp tục đọc** shows every PDF you have opened with its recorded position (`Trang X/Y (N%)`, or only `Trang X` when the page count is unknown), whether or not it is saved, and clearing reading history removes it. You can search by filename, show only saved PDFs, and sort by most recently opened (the default, with never-opened PDFs after, by name) or by name. The library refreshes when you enter or return to it.
 
+## Reading
+
+The reader prioritizes the PDF. Below 900 CSS px it shows **PDF** and **Minh họa** tabs, starting on PDF, with page controls available in both; arrow keys, Home and End move between the tabs. From 900 px the illustration panel sits to the right, 320 px wide and at most 35% of the reading area. It starts open, and **Ẩn minh họa** / **Hiện minh họa** remembers your choice in this browser for every document. Resizing keeps your page, zoom and any illustration work, returns to the PDF tab when entering the narrow layout, and restores the panel choice when returning to the wide one.
+
+Pages fit the PDF region's width by default and re-fit after resizing or toggling the panel. **−** and **+** zoom manually from 50% to 300% in 25-point steps (100% shows one PDF point as 96/72 CSS px), and **Vừa chiều rộng** returns to fit-to-width. Manual zoom scrolls only inside the PDF region and lasts until you reopen the document. **Đến trang** moves only on Enter or **Đi**, accepts whole numbers from 1 to the page count, and otherwise keeps the current page and explains the valid range next to the field. Switching tabs on the same page keeps your scroll position; a new page starts at its top. Zoom, resizing, panel and tab changes never record reading activity or restart illustrations, and a page is recorded only after it renders. Download and render failures keep the reader open with **Thử lại** and **Thư viện**.
+
+The illustration panel shows **Đang kiểm tra trạng thái minh họa…** until the server answers, then the page's actual state: checking its text, generating, ready, failed, or skipped for lacking text. Ready pages offer **Tạo lại**, failed ones **Thử lại**, and skipped pages explain why without a retry. A saved image stays visible while it is regenerated and after a failed attempt. **Tải lại trạng thái** and **Tải lại ảnh** recover from failed reads without starting new work. Opening a page starts its illustration even while the panel is hidden or the PDF tab is selected; the hidden control then shows a short status such as `· đang tạo`, which is also announced politely.
+
+**Tùy chọn khác**, in the reader toolbar and on each library card, holds **Xóa lịch sử đọc** and **Xóa PDF**. Both ask for confirmation in a dialog that names the PDF and what will be removed or kept, starts on **Hủy**, keeps keyboard focus inside, closes on Escape, and returns focus to the menu button. A failed request stays in the dialog with its error for a deliberate retry. After either action in the reader, PageCanvas returns to the library.
+
 For frontend development, keep the backend running with `npm start` and launch `npm run dev` in a second terminal. Open the Vite URL printed in the terminal. Vite proxies API requests to port 3000 by default. Set the same `PORT` in both terminals if using a different backend port.
 
 ## Verify
@@ -32,6 +42,17 @@ npm test
 ```
 
 Set `PLAYWRIGHT_CHANNEL=msedge` to run the test with an installed Microsoft Edge browser.
+
+The suite drives the real Node.js server through the browser and never calls live AI services. Most specs share the server Playwright starts on port 4186 (and a slow-metadata server on 4187). Specs that need to restart a server, hold every illustration answer or run the Vite dev server start their own servers:
+
+| Spec | Ports |
+| --- | --- |
+| metadata recovery | 4188 |
+| illustration states | 4189, with its provider on 4193 |
+| journey | 4195, with its provider on 4196 |
+| dev remount | backend 4197, provider 4198, Vite 5197 |
+
+Each spec can override its ports with the `PAGECANVAS_*_PORT` variables at its top. Set `PAGECANVAS_TEST_SERVER_OUTPUT=1` to see those servers' output. [Frontend verification](docs/frontend-verification.md) records the viewport, workflow, keyboard and visual review evidence.
 
 ## Minh họa với Cloudflare Workers AI
 
@@ -69,6 +90,6 @@ Chạy một tiến trình máy chủ cho mỗi cơ sở dữ liệu SQLite. Cô
 
 Tài liệu chính thức gồm [cấu hình REST API](https://developers.cloudflare.com/workers-ai/get-started/rest-api/), [JSON Mode](https://developers.cloudflare.com/workers-ai/features/json-mode/), [model văn bản](https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/) và [FLUX.1 schnell](https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/).
 
-Chọn **Xóa lịch sử đọc** bên cạnh PDF để xóa lần mở gần nhất và vị trí đọc. PDF, trạng thái lưu và ảnh minh họa được giữ lại. Nếu PDF đang mở, ứng dụng trở về thư viện; lần mở tiếp theo bắt đầu từ trang một và ghi nhận lượt đọc mới. Cập nhật từ phiên đọc cũ không thể khôi phục lịch sử đã xóa; thiết bị đó cần mở lại PDF để tiếp tục đồng bộ.
+Chọn **Tùy chọn khác → Xóa lịch sử đọc** trên thẻ PDF hoặc trong trình đọc, rồi xác nhận, để xóa lần mở gần nhất và vị trí đọc. PDF, trạng thái lưu và ảnh minh họa được giữ lại. Nếu PDF đang mở, ứng dụng trở về thư viện; lần mở tiếp theo bắt đầu từ trang một và ghi nhận lượt đọc mới. Cập nhật từ phiên đọc cũ không thể khôi phục lịch sử đã xóa; thiết bị đó cần mở lại PDF để tiếp tục đồng bộ.
 
-Chọn **Xóa PDF** và xác nhận để xóa bản sao, trạng thái lưu, lượt đọc, vị trí đọc và tất cả ảnh minh họa. Hủy xác nhận giữ nguyên dữ liệu. Tác vụ tạo ảnh hoặc cập nhật từ thiết bị cũ không thể khôi phục bản đã xóa. Tải lại cùng tệp sau khi xóa tạo bản sao mới.
+Chọn **Tùy chọn khác → Xóa PDF** và xác nhận để xóa bản sao, trạng thái lưu, lượt đọc, vị trí đọc và tất cả ảnh minh họa. Hủy xác nhận giữ nguyên dữ liệu. Tác vụ tạo ảnh hoặc cập nhật từ thiết bị cũ không thể khôi phục bản đã xóa. Tải lại cùng tệp sau khi xóa tạo bản sao mới.

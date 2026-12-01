@@ -124,6 +124,20 @@ export function DocumentActions({ id, name, request, label = menuLabel, disabled
     setReturns((count) => count + 1);
   }
 
+  // The menu opens towards the end of the line, and flips to end under the button's right edge when
+  // that would push it past the viewport on narrow screens.
+  const menu = useRef(null);
+  const [alignEnd, setAlignEnd] = useState(false);
+  useLayoutEffect(() => {
+    if (!open) {
+      setAlignEnd(false);
+      return;
+    }
+    const { left, width } = menu.current.getBoundingClientRect();
+    // The same 1rem margin the menu's max-width keeps from the viewport edge.
+    setAlignEnd(left + width > document.documentElement.clientWidth - 16);
+  }, [open]);
+
   useLayoutEffect(() => {
     if (!open) return;
     const closeOutside = (event) => {
@@ -165,7 +179,7 @@ export function DocumentActions({ id, name, request, label = menuLabel, disabled
     }}>
     <button ref={toggle} type="button" aria-expanded={open} aria-controls={menuId} aria-label={label}
       disabled={disabled} onClick={() => setOpen(!open)}>{menuLabel}</button>
-    {open && <ul id={menuId} className="document-actions-menu">
+    {open && <ul ref={menu} id={menuId} className={'document-actions-menu' + (alignEnd ? ' align-end' : '')}>
       {Object.entries(operations).map(([operation, { label: action }]) => <li key={operation}>
         <button type="button" className="danger" onClick={() => choose(operation)}>{action}</button>
       </li>)}

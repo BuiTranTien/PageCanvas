@@ -41,6 +41,8 @@ export function Library({ account, request, navigate, signOut }) {
   const [uploading, setUploading] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
+  const [fileError, setFileError] = useState('');
+  const [chosen, setChosen] = useState('');
   const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState('');
   const [savedOnly, setSavedOnly] = useState(false);
@@ -79,11 +81,19 @@ export function Library({ account, request, navigate, signOut }) {
     const form = event.currentTarget;
     const file = form.elements.pdf.files[0];
     setError('');
+    setFileError('');
     setResult(null);
+    if (!file) {
+      setFileError('Hãy chọn một tệp PDF.');
+      return;
+    }
     setUploading(true);
+    // Problems with the chosen file belong to the file field; connection and server failures go to
+    // the library error, whose reload shows whether a lost upload was stored.
+    const rejectFile = (message) => Object.assign(new Error(message), { file: true });
     try {
       if (file.size > account.maxPdfBytes) {
-        throw new Error(`PDF phải có dung lượng tối đa ${account.maxPdfBytes / 1024 / 1024} MB.`);
+        throw rejectFile(`PDF phải có dung lượng tối đa ${account.maxPdfBytes / 1024 / 1024} MB.`);
       }
       const data = await file.arrayBuffer();
       if (!form.isConnected) return;
@@ -92,7 +102,7 @@ export function Library({ account, request, navigate, signOut }) {
       try {
         await task.promise;
       } catch {
-        throw new Error('Không thể đọc tệp PDF. Hãy chọn tệp hợp lệ không có mật khẩu.');
+        throw rejectFile('Không thể đọc tệp PDF. Hãy chọn tệp hợp lệ không có mật khẩu.');
       } finally {
         if (validation.current === task) {
           validation.current = null;
@@ -103,10 +113,13 @@ export function Library({ account, request, navigate, signOut }) {
       const copy = await (await request('/api/pdfs?name=' + encodeURIComponent(file.name), file)).json();
       if (!form.isConnected) return;
       form.reset();
+      setChosen('');
       setResult(copy);
       setRetry((value) => value + 1);
     } catch (failure) {
-      if (form.isConnected && failure.name !== 'AbortError') setError(failure.message);
+      if (!form.isConnected || failure.name === 'AbortError') return;
+      if (failure.file || failure.status === 400 || failure.status === 413) setFileError(failure.message);
+      else setError(failure.message);
     } finally {
       if (form.isConnected) setUploading(false);
     }
@@ -168,8 +181,21 @@ export function Library({ account, request, navigate, signOut }) {
     <h1 ref={heading} tabIndex={-1}>Thư viện riêng</h1>
     <p id="account">{account.email}</p>
     <button onClick={signOut}>Đăng xuất</button>
-    <form id="upload" onSubmit={upload}>
-      <label>Chọn PDF <input name="pdf" type="file" accept=".pdf,application/pdf" required /></label>
+    {/* The native file control shows its button and "no file" text in the browser's language, so it
+        is visually hidden behind a Vietnamese label that still opens it and shows its focus. */}
+    <form id="upload" onSubmit={upload} noValidate>
+      <div className="file-picker">
+        <input id="pdf-file" name="pdf" type="file" accept=".pdf,application/pdf" required className="sr-only"
+          aria-invalid={fileError ? true : undefined}
+          aria-describedby={fileError ? 'pdf-file-name upload-error' : 'pdf-file-name'}
+          onChange={(event) => {
+            setFileError('');
+            setChosen(event.target.files[0]?.name ?? '');
+          }} />
+        <label htmlFor="pdf-file">Chọn PDF</label>
+        <span id="pdf-file-name" className="file-name">{chosen || 'Chưa chọn tệp'}</span>
+      </div>
+      {fileError && <p id="upload-error" role="alert">{fileError}</p>}
       <button disabled={uploading}>Tải lên</button>
     </form>
     {result && <div role="status" aria-label="Kết quả tải lên">

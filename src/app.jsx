@@ -21,33 +21,38 @@ function currentRoute() {
 
 function Welcome({ authenticate }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
 
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
-    setError('');
+    setError(null);
     const fields = Object.fromEntries(new FormData(event.currentTarget));
     try {
       const response = await request('/api/' + event.nativeEvent.submitter.value, JSON.stringify(fields));
       authenticate(await response.json());
     } catch (failure) {
-      setError(failure.message);
+      // A taken email concerns that field, rejected credentials both, and connection or server
+      // failures neither.
+      const fields = failure.status === 409 ? ['email'] : [400, 401].includes(failure.status) ? ['email', 'password'] : [];
+      setError({ message: failure.message, fields });
       setBusy(false);
     }
   }
 
+  const field = (name) => error?.fields.includes(name) ? { 'aria-invalid': true, 'aria-describedby': 'auth-error' } : {};
   return <section className="mx-auto w-full max-w-[440px]">
     <h1 tabIndex={-1}>PageCanvas</h1>
     <p>Đọc PDF trong thư viện riêng, tiếp tục từ trang đã đọc và xem minh họa bên cạnh nội dung.</p>
-    <form id="auth" onSubmit={submit}>
-      <label>Email <input type="email" name="email" autoComplete="username" required /></label>
-      <label>Mật khẩu <input type="password" name="password" autoComplete="current-password" minLength={8} maxLength={256} required /></label>
+    {/* The server validates in Vietnamese; browser bubbles would follow the browser's language. */}
+    <form id="auth" onSubmit={submit} noValidate>
+      <label>Email <input type="email" name="email" autoComplete="username" required {...field('email')} /></label>
+      <label>Mật khẩu <input type="password" name="password" autoComplete="current-password" minLength={8} maxLength={256} required {...field('password')} /></label>
       <div className="flex flex-wrap gap-2">
         <button disabled={busy} value="login">Đăng nhập</button>
         <button disabled={busy} value="register">Tạo tài khoản</button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {error && <p id="auth-error" role="alert">{error.message}</p>}
     </form>
   </section>;
 }
