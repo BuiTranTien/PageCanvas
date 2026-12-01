@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+/* A reserved document scrollbar keeps fit-to-width from toggling it and re-fitting in a loop. */
+html { scrollbar-gutter: stable; }
 body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; background: #f2f5fa; color: #17243a; }
 main { max-width: 1280px; margin: auto; padding: 1rem; }
 main.reader-shell { max-width: none; }
@@ -21,7 +23,22 @@ label input, label select { display: block; width: 100%; margin-top: .25rem; }
 #auth { margin-top: 1rem; }
 nav { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .75rem; margin: 1rem 0; }
 nav[hidden] { display: none; }
-#paper { overflow: auto; background: #e6ecf5; }
+#reader button { min-width: 44px; }
+.page-entry { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.page-entry label { margin: 0; }
+.page-entry input { width: 5rem; }
+.page-entry p { flex-basis: 100%; color: #a01919; }
+.reader-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem .75rem; margin-bottom: .75rem; }
+.reader-tools[hidden] { display: none; }
+.zoom { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.zoom output { min-width: 4rem; text-align: center; }
+.zoom [aria-pressed="true"] { border-color: #164e9a; font-weight: 600; }
+.reader-tabs { display: flex; gap: .25rem; margin-bottom: .75rem; }
+.reader-tabs [role="tab"] { flex: 1; }
+.reader-tabs [aria-selected="true"] { background: #164e9a; border-color: #164e9a; color: white; }
+.indicator { font-size: .875rem; }
+/* The PDF region owns both scroll directions so manual zoom never widens the page. */
+#paper { overflow: auto; max-height: 75dvh; scrollbar-gutter: stable; background: #e6ecf5; }
 .pdf-page { position: relative; width: max-content; margin: .75rem auto; background: white; }
 canvas { display: block; }
 [role="alert"] { color: #a01919; }
@@ -30,4 +47,5 @@ canvas { display: block; }
 @media (min-width: 900px) {
   main { padding: 1.5rem; }
   .reading-layout { grid-template-columns: minmax(0, 1fr) minmax(0, min(320px, 35%)); }
+  .reading-layout.collapsed { grid-template-columns: minmax(0, 1fr); }
 }

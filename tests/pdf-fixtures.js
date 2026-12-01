@@ -30,6 +30,19 @@ export function pdfWithPages(count, label) {
   return assemble(objects);
 }
 
+// Page 1 renders; page 2 is a null object, so opening it fails while the page count stays readable.
+export function pdfWithBrokenSecondPage() {
+  const content = 'BT /F1 24 Tf 40 300 Td (Broken first page) Tj ET\n';
+  return assemble([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
+    'null',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+  ]);
+}
+
 // Passes the server's cheap upload check but cannot be parsed, so extraction records a failure.
 export const unreadablePdf = () => Buffer.from('%PDF-1.4\nthis is not a PDF document\n');
 
