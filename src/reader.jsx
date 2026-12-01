@@ -38,14 +38,6 @@ const zoomStep = 25;
 // Keeps canvases within the pixel budget mobile browsers allow.
 const maxCanvasPixels = 16e6;
 
-const indicators = {
-  assessing: 'đang kiểm tra',
-  generating: 'đang tạo',
-  ready: 'đã có',
-  failed: 'lỗi',
-  error: 'lỗi tải',
-};
-
 const tabs = [['pdf', 'PDF'], ['illustration', 'Minh họa']];
 function ReaderTabs({ tab, select, indicator }) {
   const buttons = useRef({});
@@ -74,9 +66,47 @@ function ReaderTabs({ tab, select, indicator }) {
   </div>;
 }
 
+// Every state the illustration panel shows: its message, its single action and the hidden-panel indicator.
+// `checking` precedes any response; `statusError` and `imageError` are failed reads, not failed generation.
+const illustrationStates = {
+  checking: { message: 'Đang kiểm tra trạng thái minh họa…', indicator: 'đang kiểm tra' },
+  assessing: { message: 'Đang kiểm tra nội dung trang…', indicator: 'đang kiểm tra' },
+  generating: {
+    message: 'Đang tạo minh họa…', kept: 'Ảnh hiện tại vẫn được giữ cho đến khi có ảnh mới.', indicator: 'đang tạo',
+  },
+  ready: { message: 'Minh họa đã sẵn sàng.', action: 'regenerate', indicator: 'đã có' },
+  failed: {
+    message: 'Không thể tạo minh họa. Vui lòng thử lại.', kept: 'Ảnh trước đó vẫn được giữ.',
+    action: 'retry', indicator: 'lỗi',
+  },
+  skipped: { message: 'Trang này không có đủ văn bản để tạo minh họa' },
+  statusError: { message: 'Không thể tải trạng thái minh họa.', action: 'reloadStatus', indicator: 'lỗi tải' },
+  imageError: { message: 'Không thể tải ảnh minh họa.', action: 'reloadImage', indicator: 'lỗi tải' },
+};
+const actionLabels = {
+  regenerate: 'Tạo lại',
+  retry: 'Thử lại',
+  reloadStatus: 'Tải lại trạng thái',
+  reloadImage: 'Tải lại ảnh',
+};
+
+// Request bodies for the illustration endpoint: `open` claims a job only when the page has none,
+// `retry` regenerates a ready or failed page, and `read` only fetches the status.
+const intents = { open: '', retry: 'retry', read: undefined };
+
+// An image is downloaded when it first appears or a job finishes with a new one, never on each poll.
+// `settled` is the last status the server reported, which local checking states do not replace.
+function nextImageVersion(previous, result) {
+  const replaced = result.status === 'ready' && previous.settled !== 'ready';
+  return result.hasImage && (!previous.hasImage || replaced) ? previous.imageVersion + 1 : previous.imageVersion;
+}
+
 function Illustration({ path, number, request, unavailable, hidden, tabbed, report }) {
-  const [state, setState] = useState({ status: 'assessing' });
-  const [action, setAction] = useState({ body: '' });
+  const [state, setState] = useState({ status: 'checking', settled: undefined, hasImage: false, imageVersion: 0 });
+  const [call, setCall] = useState({ body: intents.open });
+  const [pending, setPending] = useState(false);
+  // The request that repeats a failed read safely.
+  const recovery = useRef(intents.open);
   useLayoutEffect(() => {
     const controller = new AbortController();
     let timer;
@@ -84,34 +114,47 @@ function Illustration({ path, number, request, unavailable, hidden, tabbed, repo
       try {
         const result = await (await request(path, body, { signal: controller.signal })).json();
         if (controller.signal.aborted) return;
-        setState({ ...result, imageVersion: Date.now() });
+        setPending(false);
+        setState((previous) => ({
+          status: result.status,
+          settled: result.status,
+          hasImage: result.hasImage,
+          imageVersion: nextImageVersion(previous, result),
+        }));
         if (result.status === 'assessing' || result.status === 'generating') {
           timer = setTimeout(() => void load(), 1000);
         }
       } catch (failure) {
         if (controller.signal.aborted || failure.name === 'AbortError') return;
-        if (failure.code === 'document_unavailable') unavailable();
-        else setState((previous) => ({ ...previous, status: 'error' }));
+        if (failure.code === 'document_unavailable') {
+          unavailable();
+          return;
+        }
+        // A failed retry may still have reached the server, so recovering from it only reads the status.
+        recovery.current = body === intents.retry ? intents.read : body;
+        setPending(false);
+        setState((previous) => ({ ...previous, status: 'statusError' }));
       }
     }
     queueMicrotask(() => {
-      if (!controller.signal.aborted) void load(action.body);
+      if (!controller.signal.aborted) void load(call.body);
     });
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [path, action, request]);
+  }, [path, call, request]);
 
   const [image, setImage] = useState('');
   const [imageError, setImageError] = useState(false);
+  const [imageAttempt, setImageAttempt] = useState(0);
   const imageUrl = useRef('');
   useLayoutEffect(() => () => {
     URL.revokeObjectURL(imageUrl.current);
   }, []);
-  const imageVersion = state.hasImage ? state.imageVersion : undefined;
+  const imageVersion = state.hasImage ? state.imageVersion : 0;
   useLayoutEffect(() => {
-    if (imageVersion === undefined) return;
+    if (!imageVersion) return;
     const controller = new AbortController();
     async function loadImage() {
       try {
@@ -130,30 +173,41 @@ function Illustration({ path, number, request, unavailable, hidden, tabbed, repo
     }
     void loadImage();
     return () => controller.abort();
-  }, [imageVersion, path, request]);
+  }, [imageVersion, imageAttempt, path, request]);
 
-  const messages = {
-    assessing: 'Đang kiểm tra nội dung trang…',
-    generating: 'Đang tạo minh họa…',
-    skipped: 'Trang này không có đủ văn bản để tạo minh họa',
-    failed: 'Không thể tạo minh họa. Vui lòng thử lại.',
-    error: 'Không thể tải minh họa.',
-  };
-  const actions = { failed: 'Thử lại', ready: 'Tạo lại', error: 'Tải lại trạng thái' };
-  const indicator = imageError ? 'error' : state.status;
+  function act(action) {
+    if (action === 'reloadImage') {
+      setImageError(false);
+      setImageAttempt((attempt) => attempt + 1);
+      return;
+    }
+    setPending(true);
+    if (action === 'reloadStatus') {
+      setState((previous) => ({ ...previous, status: 'checking' }));
+      setCall({ body: recovery.current });
+    } else setCall({ body: intents.retry });
+  }
+
+  // A failed image download adds its own reload but never hides the generation state. Only a ready
+  // page gives way to it entirely: an image the reader cannot see is not offered for regeneration.
+  const imageOnly = imageError && state.status === 'ready';
+  const view = imageOnly ? {} : illustrationStates[state.status] ?? {};
+  const imageView = imageError ? illustrationStates.imageError : {};
+  const showImage = state.hasImage && image && !imageError;
+  const message = [view.message, showImage && view.kept, imageView.message].filter(Boolean).join(' ');
+  const actions = [view.action, imageView.action].filter(Boolean);
+  const indicatorState = imageOnly ? 'imageError' : state.status;
   useLayoutEffect(() => {
-    report(number, indicator);
-  }, [number, indicator, report]);
+    report(number, indicatorState);
+  }, [number, indicatorState, report]);
 
   return <aside id="illustration" role={tabbed ? 'tabpanel' : 'region'} aria-label={tabbed ? undefined : 'Minh họa'}
-    aria-labelledby={tabbed ? 'tab-illustration' : undefined} aria-live="polite" hidden={hidden}>
-    {state.hasImage && image && <img src={image} alt={'Minh họa cho trang ' + number} />}
-    {(imageError || messages[state.status]) && <p>{imageError ? messages.error : messages[state.status]}</p>}
-    {(imageError || actions[state.status]) && <button onClick={() => {
-      setAction({ body: imageError || state.status === 'error' ? undefined : 'retry' });
-      setImageError(false);
-      setState({ ...state, status: 'assessing' });
-    }}>{imageError ? actions.error : actions[state.status]}</button>}
+    aria-labelledby={tabbed ? 'tab-illustration' : undefined} hidden={hidden}>
+    {showImage && <img src={image} alt={'Minh họa cho trang ' + number} />}
+    <p role="status">{message}</p>
+    {actions.map((action) => <button key={action} type="button" disabled={pending} onClick={() => act(action)}>
+      {actionLabels[action]}
+    </button>)}
   </aside>;
 }
 
@@ -376,7 +430,7 @@ export function Reader({ id, request, unavailable, showLibrary, signOut }) {
   }
 
   const current = shown && shown === target && illustration.number === shown.number ? illustration.status : undefined;
-  const indicator = !illustrationVisible && current ? indicators[current] : undefined;
+  const indicator = !illustrationVisible && current ? illustrationStates[current]?.indicator : undefined;
 
   const busy = shown !== target && !error;
   const entryMessage = `Nhập số nguyên từ 1 đến ${total}.`;
@@ -430,6 +484,8 @@ export function Reader({ id, request, unavailable, showLibrary, signOut }) {
       </button>}
     </div>
     {!wide && <ReaderTabs tab={tab} select={setTab} indicator={indicator} />}
+    {/* While the panel is hidden its own status cannot be heard, so the indicator is announced politely. */}
+    <p className="sr-only" role="status">{indicator ? 'Minh họa: ' + indicator : ''}</p>
     <div className={'reading-layout' + (wide && !panelOpen ? ' collapsed' : '')}>
       <div ref={paper} id="paper" hidden={!pdfVisible} onScroll={recordScroll}
         role={wide ? 'region' : 'tabpanel'} aria-labelledby={wide ? undefined : 'tab-pdf'}
