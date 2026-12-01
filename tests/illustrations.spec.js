@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { confirmDocumentAction } from './pdf-fixtures.js';
 import { createServer } from 'node:http';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
@@ -167,8 +168,7 @@ test('eligible pages share a persistent illustration while skipped pages remain 
   await expect(panel(page).getByRole('img')).toHaveJSProperty('naturalWidth', 1);
   await page.getByRole('button', { name: 'Thư viện', exact: true }).click();
   await page.locator('#copies').getByRole('button', { name: 'Lưu PDF', exact: true }).click();
-  page.once('dialog', (dialog) => dialog.accept());
-  await page.getByRole('button', { name: 'Xóa lịch sử đọc' }).click();
+  await confirmDocumentAction(page, 'Xóa lịch sử đọc');
   await expect(page.locator('#copies time')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'PDF đã lưu' }).getByRole('link')).toBeVisible();
   await page.locator('#copies').getByRole('link').click();
@@ -225,8 +225,7 @@ test('deletion removes illustrations and late generation cannot attach to a reup
   const oldUrl = page.url();
   const oldId = new URL(oldUrl).pathname.split('/').at(-1);
   await page.getByRole('button', { name: 'Thư viện', exact: true }).click();
-  page.once('dialog', (dialog) => dialog.accept());
-  await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();
+  await confirmDocumentAction(page, 'Xóa PDF');
   await expect(page.locator('#copies li')).toHaveCount(0);
   await upload();
   await expect(page).not.toHaveURL(oldUrl);
@@ -240,8 +239,7 @@ test('deletion removes illustrations and late generation cannot attach to a reup
   await expect(page.locator('#illustration img')).toHaveJSProperty('naturalWidth', 1);
   const imagePath = imagePathFor(page, 4);
   await page.getByRole('button', { name: 'Thư viện', exact: true }).click();
-  page.once('dialog', (dialog) => dialog.accept());
-  await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();
+  await confirmDocumentAction(page, 'Xóa PDF');
   await expect(page.locator('#copies li')).toHaveCount(0);
   expect((await page.request.get(imagePath)).status()).toBe(404);
 });

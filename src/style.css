@@ -42,6 +42,18 @@ nav[hidden] { display: none; }
 .pdf-page { position: relative; width: max-content; margin: .75rem auto; background: white; }
 canvas { display: block; }
 [role="alert"] { color: #a01919; }
+.document-actions { position: relative; }
+.document-actions-menu { position: absolute; z-index: 10; left: 0; top: calc(100% + .25rem); display: grid; gap: .25rem;
+  width: max-content; max-width: calc(100vw - 2rem); min-width: 12rem; margin: 0; padding: .5rem; list-style: none; background: white; border: 1px solid #64748b;
+  border-radius: .5rem; box-shadow: 0 6px 20px rgb(15 23 42 / .18); }
+.document-actions-menu button { width: 100%; text-align: left; }
+button.danger { color: #a01919; border-color: #a01919; background: #fdf2f2; }
+/* Tailwind's preflight removes the browser's centring margin from dialogs. */
+.confirm-dialog { margin: auto; max-width: min(28rem, calc(100vw - 2rem)); padding: 1.25rem; border: 1px solid #64748b;
+  border-radius: .75rem; color: inherit; }
+.confirm-dialog::backdrop { background: rgb(15 23 42 / .45); }
+.confirm-dialog h2 { margin-top: 0; }
+.confirm-dialog p { margin: .75rem 0; }
 .reading-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 #illustration img { width: 100%; height: auto; }
 @media (min-width: 900px) {

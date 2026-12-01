@@ -1,4 +1,5 @@
 import React, { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { DocumentActions } from './document-actions.jsx';
 import { loadPdf, TextLayer } from './pdf.js';
 
 // Keep in step with the 900px media query in style.css.
@@ -211,7 +212,18 @@ function Illustration({ path, number, request, unavailable, hidden, tabbed, repo
   </aside>;
 }
 
-export function Reader({ id, request, unavailable, showLibrary, signOut }) {
+// The server percent-encodes the filename because header values cannot carry arbitrary Unicode.
+function readName(header) {
+  try {
+    return decodeURIComponent(header);
+  } catch {
+    return header;
+  }
+}
+
+export function Reader({ id, request, unavailable, showLibrary, replaceWithLibrary, signOut }) {
+  // Known once the PDF downloads; destructive actions wait for it so confirmations can name the file.
+  const [name, setName] = useState(null);
   const path = '/api/pdfs/' + id;
   const paper = useRef(null);
   const [openedPdf, setOpenedPdf] = useState(null);
@@ -291,6 +303,8 @@ export function Reader({ id, request, unavailable, showLibrary, signOut }) {
         const response = await request(path, undefined, { signal: controller.signal });
         const data = await response.arrayBuffer();
         if (controller.signal.aborted) return;
+        const header = response.headers.get('X-PDF-Name');
+        if (header) setName(readName(header));
         task = loadPdf(data);
         const pdf = await task.promise;
         if (controller.signal.aborted) return;
@@ -439,6 +453,10 @@ export function Reader({ id, request, unavailable, showLibrary, signOut }) {
     <div className="flex flex-wrap gap-2">
       <button onClick={showLibrary}>Thư viện</button>
       <button onClick={signOut}>Đăng xuất</button>
+      {/* Destructive actions stay in this secondary menu, away from page navigation. Leaving at once
+          after either one keeps the open reader from recording new activity. */}
+      <DocumentActions id={id} name={name} request={request} disabled={!name} onCleared={replaceWithLibrary}
+        onDeleted={replaceWithLibrary} onUnavailable={unavailable} />
     </div>
     {error && <p role="alert">{error}</p>}
     {error && <button onClick={() => {

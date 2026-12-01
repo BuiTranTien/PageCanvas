@@ -63,6 +63,16 @@ export async function uploadWithApi(tab, name, buffer) {
 }
 
 export const summaries = async (tab) => (await tab.request.get('/api/pdfs')).json();
+
+// Chooses a destructive action from a copy's secondary menu (in a library card or the reader) and
+// confirms it in the dialog.
+export async function confirmDocumentAction(scope, action) {
+  const page = 'page' in scope && typeof scope.page === 'function' ? scope.page() : scope;
+  await scope.getByRole('button', { name: /^Tùy chọn khác/ }).click();
+  await scope.getByRole('button', { name: action, exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: action, exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+}
 export const card = (tab, name) => tab.locator('#copies li').filter({ hasText: name });
 
 // Extraction reads the page count, then fails to render the page: a partial result without a thumbnail.

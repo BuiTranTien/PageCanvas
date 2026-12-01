@@ -172,7 +172,7 @@ function App() {
     {screen === 'welcome' && <Welcome authenticate={authenticate} />}
     {screen === 'library' && <Library account={session.account} request={session.request} navigate={navigate} signOut={signOut} />}
     {screen === 'reader' && <Reader key={id} id={id} request={session.request} unavailable={unavailable}
-      showLibrary={() => navigate('/library')} signOut={signOut} />}
+      showLibrary={() => navigate('/library')} replaceWithLibrary={() => navigate('/library', true)} signOut={signOut} />}
   </main>;
 }
 

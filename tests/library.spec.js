@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { authenticate, moveTo, open, pdfWithPages, post, summaries, unreadablePdf, uploadWithApi, waitForMetadata } from './pdf-fixtures.js';
+import { authenticate, confirmDocumentAction, moveTo, open, pdfWithPages, post, summaries, unreadablePdf, uploadWithApi, waitForMetadata } from './pdf-fixtures.js';
 
 async function signIn(tab, email) {
   await tab.goto('/');
@@ -54,8 +54,7 @@ test('Continue reading lists opened documents with their position, independently
   await expect(continueItem(page, 'Reader.pdf')).toContainText('Trang 3/4 (75%)');
 
   // Clearing history removes membership but keeps the document.
-  page.once('dialog', (dialog) => dialog.accept());
-  await page.locator('#copies li').filter({ hasText: 'Reader.pdf' }).getByRole('button', { name: 'Xóa lịch sử đọc' }).click();
+  await confirmDocumentAction(page.locator('#copies li').filter({ hasText: 'Reader.pdf' }), 'Xóa lịch sử đọc');
   await expect(continueItem(page, 'Reader.pdf')).toHaveCount(0);
   await expect(page.locator('#copies li').filter({ hasText: 'Reader.pdf' })).toHaveCount(1);
   await expect(continueItem(page, 'Unknown.pdf')).toHaveCount(1);

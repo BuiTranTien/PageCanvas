@@ -304,13 +304,15 @@ async function handle(request, response) {
   }
   if (method === 'GET' && id) {
     const copy = db.prepare(`
-      SELECT bytes, history_version, COALESCE(page, 1) AS page
+      SELECT name, bytes, history_version, COALESCE(page, 1) AS page
       FROM pdfs LEFT JOIN reading_activity ON reading_activity.pdf_id = pdfs.id
       WHERE pdfs.id = ? AND owner = ?
     `).get(id, session.owner);
     if (!copy) return send(response, 404, { error: 'Không tìm thấy PDF.' });
+    // The filename is percent-encoded because header values cannot carry arbitrary Unicode.
     response.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment',
-      'X-Reading-Page': copy.page, 'X-History-Version': copy.history_version });
+      'X-Reading-Page': copy.page, 'X-History-Version': copy.history_version,
+      'X-PDF-Name': encodeURIComponent(copy.name) });
     return response.end(copy.bytes);
   }
   send(response, 404, { error: 'Không tìm thấy.' });

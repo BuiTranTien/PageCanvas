@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "test": "playwright test",
-    "check": "node --check server.js && node --check illustrations.js && node --check metadata.js && node --check vite.config.js && node --check src/api.js && node --check src/pdf.js && node --check tests/reader.spec.js && node --check tests/illustrations.spec.js && node --check tests/metadata.spec.js && node --check tests/metadata-recovery.spec.js && node --check tests/pdf-fixtures.js && node --check tests/library.spec.js && node --check tests/library-layout.spec.js && node --check tests/reader-layout.spec.js && node --check tests/illustration-states.spec.js && npm run build",
+    "check": "node --check server.js && node --check illustrations.js && node --check metadata.js && node --check vite.config.js && node --check src/api.js && node --check src/pdf.js && node --check tests/reader.spec.js && node --check tests/illustrations.spec.js && node --check tests/metadata.spec.js && node --check tests/metadata-recovery.spec.js && node --check tests/pdf-fixtures.js && node --check tests/library.spec.js && node --check tests/library-layout.spec.js && node --check tests/reader-layout.spec.js && node --check tests/illustration-states.spec.js && node --check tests/destructive-actions.spec.js && npm run build",
     "dev": "vite",
     "build": "vite build"
   },

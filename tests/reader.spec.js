@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { confirmDocumentAction } from './pdf-fixtures.js';
 
 function twoPagePdf() {
   const stream = (text) => {
@@ -217,8 +218,7 @@ test('clearing reading history retains the saved PDF and reopens at page one', a
   await moveAndSync(page, 'Trang sau');
   await library(page);
   await expect(row.locator('time')).toBeVisible();
-  page.once('dialog', (dialog) => dialog.accept());
-  await row.getByRole('button', { name: 'Xóa lịch sử đọc', exact: true }).click();
+  await confirmDocumentAction(row, 'Xóa lịch sử đọc');
   await expect(row.locator('time')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'PDF đã lưu' }).getByRole('link', { name: 'Clear.pdf' })).toBeVisible();
   await page.goto('/');
@@ -252,8 +252,7 @@ test('a reconnecting reader cannot restore cleared history', async ({ page, brow
     await expect.poll(() => pending.length).toBe(1);
     await device.getByRole('button', { name: 'Trang sau' }).click();
     await expect.poll(() => pending.length).toBe(2);
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: 'Xóa lịch sử đọc' }).click();
+    await confirmDocumentAction(page, 'Xóa lịch sử đọc');
     await expect(page.locator('#copies time')).toHaveCount(0);
     const responses = [];
     device.on('response', (response) => { if (response.url().endsWith('/activity')) responses.push(response); });
@@ -286,12 +285,12 @@ test('reader confirms deletion and reupload creates a fresh private copy', async
   await page.locator('#copies').getByRole('link').click();
   await moveAndSync(page, 'Trang sau');
   await library(page);
-  page.once('dialog', async (dialog) => {
-    expect(dialog.message()).toContain('ảnh minh họa');
-    expect(dialog.message()).toContain('Delete.pdf');
-    await dialog.dismiss();
-  });
+  await page.getByRole('button', { name: /^Tùy chọn khác/ }).click();
   await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('ảnh minh họa');
+  await expect(page.getByRole('dialog')).toContainText('Delete.pdf');
+  await page.getByRole('dialog').getByRole('button', { name: 'Hủy' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('#copies li')).toHaveCount(1);
   const device = await browser.newPage();
   const held = Promise.withResolvers();
@@ -303,8 +302,7 @@ test('reader confirms deletion and reupload creates a fresh private copy', async
     await device.route('**/activity', async (route) => { await held.promise; await route.continue(); });
     await device.getByRole('button', { name: 'Trang trước' }).click();
     await pending;
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: 'Xóa PDF', exact: true }).click();
+    await confirmDocumentAction(page, 'Xóa PDF');
     await expect(page.locator('#copies li')).toHaveCount(0);
     await expect(page.locator('#saved-copies li')).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Trình đọc PDF' })).toBeHidden();
@@ -582,8 +580,7 @@ for (const [operation, label] of [['delete', 'Xóa PDF'], ['clear-history', 'Xó
       attempts++;
       await route.fulfill({ status: 401, json: {} });
     });
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: label, exact: true }).click();
+    await confirmDocumentAction(page, label);
     await expect(page.getByRole('heading', { name: 'PageCanvas' })).toBeFocused();
     await expect(page.locator('#copies').getByRole('link', { name: 'Keep.pdf' })).toHaveCount(0);
     await page.getByLabel('Email').fill(email);

@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { DocumentActions } from './document-actions.jsx';
 import { loadPdf } from './pdf.js';
 
 const metadataStatus = {
@@ -116,22 +117,33 @@ export function Library({ account, request, navigate, signOut }) {
     setError('');
     try {
       await request('/api/pdfs/' + id + '/' + operation, body);
-      if (mounted.current) {
-        if (operation === 'delete') setResult((copy) => copy?.id === id ? null : copy);
-        setRetry((value) => value + 1);
-      }
+      if (mounted.current) setRetry((value) => value + 1);
       return true;
     } catch (failure) {
       if (mounted.current && failure.name !== 'AbortError') {
-        setError(failure.status === 404 ? 'Tài liệu này không khả dụng' : failure.message);
-        if (failure.status === 404) {
-          setCopies((entries) => entries.filter((copy) => copy.id !== id));
-          setResult((copy) => copy?.id === id ? null : copy);
-        }
+        if (failure.status === 404) unavailableCopy(id);
+        else setError(failure.message);
       }
     } finally {
       if (mounted.current) setBusy(false);
     }
+  }
+
+  // A removed card takes its menu button with it, so focus moves to the library heading instead.
+  const heading = useRef(null);
+  const [headingFocus, setHeadingFocus] = useState(0);
+  useLayoutEffect(() => {
+    if (headingFocus) heading.current.focus();
+  }, [headingFocus]);
+  function removed(id) {
+    setCopies((entries) => entries.filter((copy) => copy.id !== id));
+    setResult((copy) => copy?.id === id ? null : copy);
+    setRetry((value) => value + 1);
+    setHeadingFocus((count) => count + 1);
+  }
+  function unavailableCopy(id) {
+    removed(id);
+    setError('Tài liệu này không khả dụng');
   }
 
   function readLink(id, label) {
@@ -153,7 +165,7 @@ export function Library({ account, request, navigate, signOut }) {
   const continuing = copies.filter((copy) => copy.lastOpened != null && copy.position != null)
     .sort((a, b) => b.lastOpened - a.lastOpened || byName(a, b));
   return <section id="library">
-    <h1 tabIndex={-1}>Thư viện riêng</h1>
+    <h1 ref={heading} tabIndex={-1}>Thư viện riêng</h1>
     <p id="account">{account.email}</p>
     <button onClick={signOut}>Đăng xuất</button>
     <form id="upload" onSubmit={upload}>
@@ -223,16 +235,9 @@ export function Library({ account, request, navigate, signOut }) {
           <button disabled={busy} onClick={() => change(id, 'save', String(!saved))}>
             {saved ? 'Bỏ lưu PDF' : 'Lưu PDF'}
           </button>
-          <button disabled={busy} onClick={() => {
-            if (confirm(`Xóa lịch sử đọc của “${name}”? PDF, trạng thái lưu và ảnh minh họa sẽ được giữ lại.`)) {
-              void change(id, 'clear-history');
-            }
-          }}>Xóa lịch sử đọc</button>
-          <button disabled={busy} onClick={() => {
-            if (confirm(`Xóa “${name}”, trạng thái lưu, lịch sử đọc và tất cả ảnh minh họa của PDF này?`)) {
-              void change(id, 'delete');
-            }
-          }}>Xóa PDF</button>
+          <DocumentActions id={id} name={name} request={request} label={`Tùy chọn khác cho ${name}`}
+            disabled={busy} onCleared={() => setRetry((value) => value + 1)}
+            onDeleted={() => removed(id)} onUnavailable={() => unavailableCopy(id)} />
         </div>
         {lastOpened != null && <time dateTime={new Date(lastOpened).toISOString()}>
           Mở lần cuối: {new Date(lastOpened).toLocaleString('vi-VN')}
